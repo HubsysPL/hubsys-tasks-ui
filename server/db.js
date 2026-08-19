@@ -12,7 +12,10 @@ if (!existsSync(DB_DIR)) {
 let db;
 try {
   db = new Database(DB_PATH, { fileMustExist: false });
-  db.pragma('journal_mode = WAL');
+  // WAL mode wyłączony — better-sqlite3 11.x + Node 24 ma race condition
+  // w RemoveEnvironmentCleanupHook przy init z WAL. Bez WAL działa stabilnie.
+  // Trade-off: brak concurrent readers (ale tasks-ui to single-process Node serwer).
+  // db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
 } catch (err) {
   console.error(`[db] Nie można otworzyć ${DB_PATH}: ${err.message}`);
@@ -41,9 +44,54 @@ db.exec(`
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
   );
+  CREATE TABLE IF NOT EXISTS projects (
+    slug TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    prefix TEXT NOT NULL DEFAULT 'HUB',
+    description TEXT,
+    color TEXT NOT NULL DEFAULT 'blue',
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE TABLE IF NOT EXISTS team_members (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_slug TEXT NOT NULL,
+    name TEXT NOT NULL,
+    role TEXT DEFAULT 'member',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(project_slug, name)
+  );
+  CREATE TABLE IF NOT EXISTS task_assignees (
+    task_id TEXT NOT NULL,
+    member_id INTEGER NOT NULL,
+    PRIMARY KEY (task_id, member_id),
+    FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE,
+    FOREIGN KEY (member_id) REFERENCES team_members(id) ON DELETE CASCADE
+  );
   CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project);
   CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 `);
+
+// Migracje idempotentne — dodaj nowe kolumny do projects jeśli nie istnieją
+const projectCols = db.prepare("PRAGMA table_info(projects)").all().map((c) => c.name);
+const projectMigrations = [
+  ['status', "TEXT NOT NULL DEFAULT 'active'"],
+  ['logo_url', 'TEXT'],
+  ['repository_url', 'TEXT'],
+  ['website', 'TEXT'],
+  ['contact_email', 'TEXT'],
+  ['matrix_room_id', 'TEXT'],
+  ['sort_order', 'INTEGER DEFAULT 0'],
+];
+for (const [col, def] of projectMigrations) {
+  if (!projectCols.includes(col)) {
+    try {
+      db.exec(`ALTER TABLE projects ADD COLUMN ${col} ${def}`);
+    } catch (e) {
+      // ignore (kolumna może istnieć w starszych wersjach)
+    }
+  }
+}
 
 console.log(`[db] SQLite: ${DB_PATH}`);
 

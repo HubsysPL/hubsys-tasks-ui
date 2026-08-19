@@ -21,6 +21,7 @@ export function TaskCard({ task, onClick, onDragStart, onDragEnd, isDragging }: 
   const projectClass = PROJECT_COLORS[task.project] || 'bg-slate-100 text-slate-700 border-slate-200';
   const statusBorder = STATUS_COLORS[task.status] || 'border-l-slate-400';
   const tags = (task.tags || '').split(',').map(t => t.trim()).filter(Boolean);
+  const assignees = task.assignees || [];
 
   return (
     <div
@@ -45,6 +46,15 @@ export function TaskCard({ task, onClick, onDragStart, onDragEnd, isDragging }: 
           </div>
         )}
       </div>
+      {assignees.length > 0 && (
+        <div className="mt-2 pt-2 border-t border-slate-100 flex flex-wrap gap-1">
+          {assignees.map(a => (
+            <span key={a.id} className="badge bg-blue-50 text-blue-700 border border-blue-200">
+              👤 {a.name}{a.role !== 'member' ? ` (${a.role})` : ''}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

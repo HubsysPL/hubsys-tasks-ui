@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Task, TaskNote, TaskStatus, TaskPriority, STATUS_META, STATUS_ORDER, PRIORITY_META } from '../types';
+import { Task, TaskNote, TaskStatus, TaskPriority, TeamMember, STATUS_META, STATUS_ORDER, PRIORITY_META } from '../types';
 import { api } from '../api';
 
 interface Props {
@@ -8,9 +8,12 @@ interface Props {
   onClose: () => void;
   onSave: (data: Partial<Task>) => Promise<Task>;
   onDelete: (id: string) => Promise<void>;
+  onAssign: (id: string, member: string) => Promise<Task>;
+  onUnassign: (id: string, memberId: number) => Promise<Task>;
+  members: TeamMember[];
 }
 
-export function TaskModal({ task, isNew, onClose, onSave, onDelete }: Props) {
+export function TaskModal({ task, isNew, onClose, onSave, onDelete, onAssign, onUnassign, members }: Props) {
   const [form, setForm] = useState<Partial<Task>>({});
   const [notes, setNotes] = useState<TaskNote[]>([]);
   const [newNote, setNewNote] = useState('');
@@ -143,6 +146,64 @@ export function TaskModal({ task, isNew, onClose, onSave, onDelete }: Props) {
             <label className="label block mb-1">Tagi (comma-separated)</label>
             <input className="input" value={form.tags || ''} onChange={e => set('tags', e.target.value)} placeholder="np. security,wdo" />
           </div>
+
+          {!isNew && task?.id && (
+            <div>
+              <label className="label block mb-2">Przydzieleni ({task.assignees?.length || 0})</label>
+              <div className="flex gap-2 mb-3">
+                <select id="assignee-select" className="input" defaultValue="">
+                  <option value="" disabled>Wybierz członka zespołu...</option>
+                  {members
+                    .filter(m => m.project_slug === task.project || members.some(x => x.project_slug === task.project && x.id === m.id))
+                    .map(m => (
+                      <option key={m.id} value={m.name}>{m.name}{m.role !== 'member' ? ` (${m.role})` : ''}</option>
+                    ))}
+                </select>
+                <button
+                  onClick={async () => {
+                    const sel = document.getElementById('assignee-select') as HTMLSelectElement | null;
+                    const name = sel?.value;
+                    if (!name || !task.id) return;
+                    try {
+                      const updated = await onAssign(task.id, name);
+                      sel.value = '';
+                      setForm(updated);
+                      const full = await api.getTask(task.id).catch(() => null);
+                      if (full) setForm(prev => ({ ...prev, assignees: full.assignees }));
+                    } catch (err: any) {
+                      alert('Błąd przydziału: ' + err.message);
+                    }
+                  }}
+                  className="btn-ghost shrink-0"
+                >Przydziel</button>
+              </div>
+              {task.assignees && task.assignees.length > 0 ? (
+                <ul className="space-y-1.5">
+                  {task.assignees.map(a => (
+                    <li key={a.id} className="flex items-center justify-between gap-2 p-2 bg-blue-50 rounded-lg border border-blue-200">
+                      <span className="text-sm font-bold text-blue-800">👤 {a.name} {a.role !== 'member' && <span className="opacity-60 text-xs">({a.role})</span>}</span>
+                      <button
+                        onClick={async () => {
+                          if (!task.id) return;
+                          try {
+                            const updated = await onUnassign(task.id, a.id);
+                            setForm(updated);
+                            const full = await api.getTask(task.id).catch(() => null);
+                            if (full) setForm(prev => ({ ...prev, assignees: full.assignees }));
+                          } catch (err: any) {
+                            alert('Błąd usuwania przydziału: ' + err.message);
+                          }
+                        }}
+                        className="text-slate-400 hover:text-rose-600 text-sm"
+                      >×</button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="text-sm text-slate-400 italic">Brak przydzielonych osób</div>
+              )}
+            </div>
+          )}
 
           {!isNew && (
             <div>

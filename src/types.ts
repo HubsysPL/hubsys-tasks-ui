@@ -18,6 +18,52 @@ export interface Task {
   updated_at: string;
   completed_at: string | null;
   notes?: TaskNote[];
+  assignees?: Assignee[];
+}
+
+export interface Assignee {
+  id: number;
+  name: string;
+  role: string;
+}
+
+export type ProjectStatus = 'planning' | 'active' | 'archived';
+
+export interface Project {
+  slug: string;
+  name: string;
+  prefix: string;
+  color: string;
+  is_active: boolean;
+  description: string | null;
+  status?: ProjectStatus;
+  logo_url?: string | null;
+  repository_url?: string | null;
+  website?: string | null;
+  contact_email?: string | null;
+  matrix_room_id?: string | null;
+  sort_order?: number;
+  task_count: number;
+  done_count: number;
+}
+
+export type MemberRole = 'lead' | 'member';
+
+export interface TeamMember {
+  id: number;
+  project_slug: string;
+  name: string;
+  role: MemberRole;
+  task_count: number;
+}
+
+export interface AuthUser {
+  id: number;
+  name: string;
+  email: string;
+  first_name?: string;
+  last_name?: string;
+  hid?: string | null;
 }
 
 export type TaskStatus = 'TODO' | 'IN_PROGRESS' | 'REVIEW' | 'BLOCKED' | 'DONE';
@@ -29,6 +75,8 @@ export interface Stats {
   by_status: Record<string, number>;
   by_project: Record<string, number>;
   by_priority: Record<string, number>;
+  projects?: Project[];
+  members?: TeamMember[];
   recent: Task[];
 }
 
@@ -50,11 +98,11 @@ export const PRIORITY_META: Record<TaskPriority, { label: string; badge: string 
 export const STATUS_ORDER: TaskStatus[] = ['TODO', 'IN_PROGRESS', 'REVIEW', 'BLOCKED', 'DONE'];
 
 export const PROJECT_COLORS: Record<string, string> = {
-  HUBSYS: 'bg-blue-100 text-blue-700 border-blue-200',
-  NEXA: 'bg-emerald-100 text-emerald-700 border-emerald-200',
-  OFFERINO: 'bg-amber-100 text-amber-700 border-amber-200',
-  PORTAL: 'bg-violet-100 text-violet-700 border-violet-200',
-  STREAM: 'bg-rose-100 text-rose-700 border-rose-200',
-  INFRA: 'bg-slate-200 text-slate-700 border-slate-300',
-  FLOW: 'bg-cyan-100 text-cyan-700 border-cyan-200',
+  hubsys: 'bg-blue-100 text-blue-700 border-blue-200',
+  nexa: 'bg-emerald-100 text-emerald-700 border-emerald-200',
+  offerino: 'bg-amber-100 text-amber-700 border-amber-200',
+  portal: 'bg-violet-100 text-violet-700 border-violet-200',
+  stream: 'bg-rose-100 text-rose-700 border-rose-200',
+  infra: 'bg-slate-200 text-slate-700 border-slate-300',
+  flow: 'bg-cyan-100 text-cyan-700 border-cyan-200',
 };
