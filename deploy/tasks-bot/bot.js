@@ -339,6 +339,7 @@ async function dispatch(text, roomId, role = 'admin') {
     } else {
       reply = `Nieznana komenda **${cmd}**. Wpisz \`/help\` lub \`/start\`.`;
     }
+    if (Array.isArray(reply)) reply = reply.join('\n');
     if (!formatted && typeof reply === 'string') formatted = mdToHtml(reply);
     await sendText(roomId, reply, formatted);
   } catch (err) {
@@ -441,7 +442,7 @@ const server = http.createServer(async (req, res) => {
             return res.end(JSON.stringify({ error: 'recipient and message required' }));
         }
         try {
-            const eventId = await sendToUser(recipient, message);
+            const eventId = await sendToUser(recipient, message, mdToHtml(message));
             console.log(`NOTIFY ${event_type || '?'} → ${recipient} (room ok, event ${eventId})`);
             res.writeHead(200);
             return res.end(JSON.stringify({ ok: true, event_id: eventId }));
