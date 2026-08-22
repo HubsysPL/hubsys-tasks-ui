@@ -1,6 +1,22 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Task, Stats, Project, TeamMember, AuthUser, MemberRole, ProjectStatus } from '../types';
-import { api } from '../api';
+import { api, clearApiKey } from '../api';
+
+function hasApiKey(): boolean {
+  try { return !!window.localStorage?.getItem('tasks_api_key'); } catch { return false; }
+}
+
+function getInitialProject(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const url = new URL(window.location.href);
+    const fromUrl = url.searchParams.get('project');
+    if (fromUrl !== null) return fromUrl;
+    const fromLs = window.localStorage?.getItem('tasks_active_project');
+    if (fromLs !== null && fromLs !== undefined) return fromLs;
+  } catch {}
+  return '';
+}
 
 export function useTasks() {
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -11,16 +27,64 @@ export function useTasks() {
   const [authChecked, setAuthChecked] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [projectFilter, setProjectFilter] = useState<string>('');
+  const [projectFilter, setProjectFilterState] = useState<string>(getInitialProject);
 
-  // Sprawdź status logowania (OAuth przez Hubsys)
+  const setProjectFilter = useCallback((slug: string) => {
+    setProjectFilterState(slug);
+    try {
+      if (slug) {
+        window.localStorage?.setItem('tasks_active_project', slug);
+      } else {
+        window.localStorage?.removeItem('tasks_active_project');
+      }
+      const url = new URL(window.location.href);
+      if (slug) {
+        url.searchParams.set('project', slug);
+      } else {
+        url.searchParams.delete('project');
+      }
+      window.history.replaceState({}, '', url.toString());
+    } catch {}
+  }, []);
+
+  // Listen to browser Back/Forward (popstate)
   useEffect(() => {
-    api.me().then(u => setUser(u)).catch(() => setUser(null)).finally(() => setAuthChecked(true));
+    const onPopState = () => {
+      try {
+        const url = new URL(window.location.href);
+        const p = url.searchParams.get('project') || '';
+        setProjectFilterState(p);
+        if (p) {
+          window.localStorage?.setItem('tasks_active_project', p);
+        } else {
+          window.localStorage?.removeItem('tasks_active_project');
+        }
+      } catch {}
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  // Sprawdź status logowania: zawsze przez /api/auth/me (sesja OAuth cookie
+  // LUB Bearer klucz z localStorage). Zero hardcodowania — nieaktualny klucz
+  // (np. po re-login na innym urządzeniu) jest wykrywany i czyszczony.
+  useEffect(() => {
+    api.me()
+      .then((u) => {
+        if (!u) clearApiKey();
+        setUser(u ?? null);
+      })
+      .catch(() => {
+        clearApiKey();
+        setUser(null);
+      })
+      .finally(() => setAuthChecked(true));
   }, []);
 
   const login = useCallback(() => { api.login(); }, []);
   const logout = useCallback(async () => {
     await api.logout().catch(() => {});
+    clearApiKey();
     setUser(null);
   }, []);
 
@@ -146,6 +210,41 @@ export function useTasks() {
     setMembers(prev => prev.filter(m => m.id !== id));
   }, []);
 
+  // === Subtasks / Links / Time (INF-9, INF-10, INF-11) ===
+  const createSubtask = useCallback(async (parentId: string, data: { title: string; priority?: string }) => {
+    const created = await api.createSubtask(parentId, data);
+    setTasks(prev => [...prev, created]);
+    return created;
+  }, []);
+
+  const linkTask = useCallback(async (src: string, target_id: string, type: 'blocks' | 'blocked_by' | 'relates_to' | 'duplicates') => {
+    await api.linkTask(src, target_id, type);
+    api.getTask(src).then(t => setTasks(prev => prev.map(x => x.id === src ? t : x))).catch(() => {});
+  }, []);
+
+  const unlinkTask = useCallback(async (src: string, target: string, type?: string) => {
+    await api.unlinkTask(src, target, type);
+    api.getTask(src).then(t => setTasks(prev => prev.map(x => x.id === src ? t : x))).catch(() => {});
+  }, []);
+
+  const logTime = useCallback(async (id: string, minutes: number, note?: string) => {
+    const res = await api.logTime(id, minutes, note);
+    api.getTask(id).then(t => setTasks(prev => prev.map(x => x.id === id ? t : x))).catch(() => {});
+    return res;
+  }, []);
+
+  const getTime = useCallback((id: string) => api.getTime(id), []);
+
+  const acceptInvitation = useCallback(async (id: number) => {
+    await api.invitations.accept(id);
+    await load();
+    await reloadMembers();
+  }, [load, reloadMembers]);
+
+  const declineInvitation = useCallback(async (id: number) => {
+    await api.invitations.decline(id);
+  }, []);
+
   return {
     tasks, stats, projects, members, loading, error,
     user, authChecked, login, logout,
@@ -156,5 +255,7 @@ export function useTasks() {
     assign, unassign,
     createProject, updateProject, deleteProject,
     createMember, updateMember, deleteMember,
+    createSubtask, linkTask, unlinkTask, logTime, getTime,
+    acceptInvitation, declineInvitation,
   };
 }

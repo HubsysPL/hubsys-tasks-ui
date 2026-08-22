@@ -5,6 +5,16 @@ export interface TaskNote {
   created_at: string;
 }
 
+export interface Attachment {
+  id: number;
+  task_id: string;
+  filename: string;
+  mime_type: string;
+  size_bytes: number;
+  uploaded_by: string;
+  created_at: string;
+}
+
 export interface Task {
   id: string;
   project: string;
@@ -14,12 +24,33 @@ export interface Task {
   priority: TaskPriority;
   tags: string | null;
   branch: string | null;
+  parent_id?: string | null;
+  estimate_min?: number | null;
   created_at: string;
   updated_at: string;
   completed_at: string | null;
   notes?: TaskNote[];
   assignees?: Assignee[];
+  subtasks?: Task[];
+  links_out?: TaskLink[];
+  links_in?: TaskLink[];
+  time?: { estimate_min: number | null; logged_min: number; entries: number };
+  attachments_count?: number;
 }
+
+export interface TaskLink {
+  link_type: 'blocks' | 'blocked_by' | 'relates_to' | 'duplicates';
+  id: string;
+  title?: string;
+  status?: TaskStatus;
+}
+
+export const LINK_TYPE_META: Record<TaskLink['link_type'], { label: string; arrow: string; color: string }> = {
+  blocks:      { label: 'blokuje',   arrow: '→', color: 'bg-rose-100 text-rose-700' },
+  blocked_by:  { label: 'blokowany przez', arrow: '←', color: 'bg-rose-100 text-rose-700' },
+  relates_to:  { label: 'powiązane', arrow: '↔', color: 'bg-slate-100 text-slate-700' },
+  duplicates:  { label: 'duplikat',  arrow: '=', color: 'bg-amber-100 text-amber-700' },
+};
 
 export interface Assignee {
   id: number;
@@ -43,6 +74,7 @@ export interface Project {
   contact_email?: string | null;
   matrix_room_id?: string | null;
   sort_order?: number;
+  parent_slug?: string | null; // pod-projekt: parent project
   task_count: number;
   done_count: number;
 }
@@ -64,11 +96,39 @@ export interface AuthUser {
   first_name?: string;
   last_name?: string;
   hid?: string | null;
+  wdo_user_id?: number | null;
+  avatar_url?: string | null;
+  role?: string;
+  team_member_id?: number | null;
+  source?: string;
+  expires_at?: number | null;
 }
 
 export type TaskStatus = 'TODO' | 'IN_PROGRESS' | 'REVIEW' | 'BLOCKED' | 'DONE';
 
 export type TaskPriority = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
+
+export interface ApiKey {
+  id: number;
+  agent_name: string;
+  key_prefix: string;
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  expires_at?: string | null;
+  is_active?: boolean;
+}
+
+export interface CreatedApiKey extends ApiKey {
+  token: string;
+}
+
+export interface SearchResult {
+  tasks: Task[];
+  projects: Project[];
+  members: TeamMember[];
+  tags: Array<{ tag: string; count: number }>;
+}
 
 export interface Stats {
   total: number;
@@ -97,6 +157,30 @@ export const PRIORITY_META: Record<TaskPriority, { label: string; badge: string 
 
 export const STATUS_ORDER: TaskStatus[] = ['TODO', 'IN_PROGRESS', 'REVIEW', 'BLOCKED', 'DONE'];
 
+export const COLOR_CLASSES: Record<string, { active: string; pill: string; dot: string }> = {
+  blue:    { active: 'bg-blue-100 text-blue-700 border-blue-200',    pill: 'bg-blue-50 text-blue-700 border-blue-200',    dot: 'bg-blue-500' },
+  emerald: { active: 'bg-emerald-100 text-emerald-700 border-emerald-200', pill: 'bg-emerald-50 text-emerald-700 border-emerald-200', dot: 'bg-emerald-500' },
+  amber:   { active: 'bg-amber-100 text-amber-700 border-amber-200',   pill: 'bg-amber-50 text-amber-700 border-amber-200',   dot: 'bg-amber-500' },
+  violet:  { active: 'bg-violet-100 text-violet-700 border-violet-200',  pill: 'bg-violet-50 text-violet-700 border-violet-200',  dot: 'bg-violet-500' },
+  rose:    { active: 'bg-rose-100 text-rose-700 border-rose-200',    pill: 'bg-rose-50 text-rose-700 border-rose-200',    dot: 'bg-rose-500' },
+  slate:   { active: 'bg-slate-200 text-slate-700 border-slate-300',  pill: 'bg-slate-100 text-slate-600 border-slate-200',  dot: 'bg-slate-400' },
+  cyan:    { active: 'bg-cyan-100 text-cyan-700 border-cyan-200',    pill: 'bg-cyan-50 text-cyan-700 border-cyan-200',    dot: 'bg-cyan-500' },
+  red:     { active: 'bg-red-100 text-red-700 border-red-200',      pill: 'bg-red-50 text-red-700 border-red-200',      dot: 'bg-red-500' },
+  orange:  { active: 'bg-orange-100 text-orange-700 border-orange-200', pill: 'bg-orange-50 text-orange-700 border-orange-200', dot: 'bg-orange-500' },
+  lime:    { active: 'bg-lime-100 text-lime-700 border-lime-200',    pill: 'bg-lime-50 text-lime-700 border-lime-200',    dot: 'bg-lime-500' },
+  teal:    { active: 'bg-teal-100 text-teal-700 border-teal-200',    pill: 'bg-teal-50 text-teal-700 border-teal-200',    dot: 'bg-teal-500' },
+  indigo:  { active: 'bg-indigo-100 text-indigo-700 border-indigo-200', pill: 'bg-indigo-50 text-indigo-700 border-indigo-200', dot: 'bg-indigo-500' },
+  pink:    { active: 'bg-pink-100 text-pink-700 border-pink-200',    pill: 'bg-pink-50 text-pink-700 border-pink-200',    dot: 'bg-pink-500' },
+};
+
+const FALLBACK_COLOR = { active: 'bg-slate-200 text-slate-700 border-slate-300', pill: 'bg-slate-100 text-slate-600 border-slate-200', dot: 'bg-slate-400' };
+
+export function getColorClasses(color: string | null | undefined): { active: string; pill: string; dot: string } {
+  return COLOR_CLASSES[color || 'slate'] || FALLBACK_COLOR;
+}
+
+// Legacy: stary system mapowania slug → klasa. Zachowany dla kompatybilności z App.tsx.
+// Nowy system to getColorClasses(p.color) — używany w TaskCard i ProjectManager.
 export const PROJECT_COLORS: Record<string, string> = {
   hubsys: 'bg-blue-100 text-blue-700 border-blue-200',
   nexa: 'bg-emerald-100 text-emerald-700 border-emerald-200',

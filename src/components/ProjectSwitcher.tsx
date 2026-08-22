@@ -1,0 +1,151 @@
+import { useState, useEffect, useRef } from 'react';
+import { Project, getColorClasses } from '../types';
+
+interface Props {
+  projects: Project[];
+  current: string; // '' = all, 'null' = backlog, otherwise slug
+  onChange: (filter: string) => void;
+  backlogCount: number;
+}
+
+export function ProjectSwitcher({ projects, current, onChange, backlogCount }: Props) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function onClick(e: MouseEvent) {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    }
+    function onEsc(e: KeyboardEvent) {
+      if (e.key === 'Escape') setOpen(false);
+    }
+    document.addEventListener('mousedown', onClick);
+    document.addEventListener('keydown', onEsc);
+    return () => {
+      document.removeEventListener('mousedown', onClick);
+      document.removeEventListener('keydown', onEsc);
+    };
+  }, [open]);
+
+  // Build tree: root projects first, then sub-projects nested under their parent
+  const rootProjects = projects.filter(p => !p.parent_slug);
+  const childrenOf = (parentSlug: string) => projects.filter(p => p.parent_slug === parentSlug);
+
+  function currentLabel(): { label: string; color: string; done: number; total: number } {
+    if (current === 'null') {
+      return { label: `Backlog`, color: 'amber', done: 0, total: backlogCount };
+    }
+    if (current === '') {
+      const total = projects.reduce((s, p) => s + (p.task_count ?? 0), 0);
+      const done = projects.reduce((s, p) => s + (p.done_count ?? 0), 0);
+      return { label: 'Wszystkie projekty', color: 'slate', done, total };
+    }
+    const p = projects.find(x => x.slug === current);
+    if (!p) return { label: 'Nieznany', color: 'slate', done: 0, total: 0 };
+    return { label: `${p.prefix} · ${p.name}`, color: p.color, done: p.done_count ?? 0, total: p.task_count ?? 0 };
+  }
+
+  const cur = currentLabel();
+  const curCls = getColorClasses(cur.color);
+  const isActive = current !== '';
+
+  function renderOption(p: Project, depth: number) {
+    const isSelected = current === p.slug;
+    const isChild = depth > 0;
+    return (
+      <button
+        key={p.slug}
+        onClick={() => { onChange(p.slug); setOpen(false); }}
+        className={`w-full text-left px-3 py-2 hover:bg-slate-50 flex items-center justify-between gap-2 ${
+          isSelected ? 'bg-blue-50 text-blue-700' : 'text-slate-700'
+        } ${isChild ? 'pl-' + (depth * 4 + 3) : ''}`}
+        style={isChild ? { paddingLeft: `${depth * 16 + 12}px` } : undefined}
+      >
+        <span className="flex items-center gap-2 min-w-0">
+          <span className={`w-2 h-2 rounded-full shrink-0 ${getColorClasses(p.color).dot}`} />
+          {isChild && <span className="text-slate-400 text-xs">└</span>}
+          <span className="font-bold text-xs">{p.prefix}</span>
+          <span className="text-xs truncate">{p.name}</span>
+        </span>
+        <span className="text-[10px] font-mono opacity-60 shrink-0">{p.done_count ?? 0}/{p.task_count ?? 0}</span>
+      </button>
+    );
+  }
+
+  function renderSubtree(parent: Project, depth: number) {
+    const children = childrenOf(parent.slug);
+    if (children.length === 0) return null;
+    return (
+      <div key={`sub-${parent.slug}`}>
+        {children.map(c => (
+          <div key={c.slug}>
+            {renderOption(c, depth)}
+            {renderSubtree(c, depth + 1)}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        onClick={() => setOpen(!open)}
+        className={`flex items-center gap-2 input !py-1.5 !text-xs cursor-pointer min-w-[180px] ${
+          isActive ? curCls.active : ''
+        }`}
+        title="Przełącz projekt"
+      >
+        <span className={`w-2 h-2 rounded-full ${curCls.dot}`} />
+        <span className="font-bold truncate max-w-[160px]">{cur.label}</span>
+        {cur.total > 0 && (
+          <span className="text-[10px] font-mono opacity-70 ml-auto">{cur.done}/{cur.total}</span>
+        )}
+        <span className="text-slate-400 ml-1">▾</span>
+      </button>
+      {open && (
+        <div className="absolute top-full left-0 mt-1 bg-white border border-slate-200 rounded-lg shadow-lg z-50 min-w-[260px] max-h-[70vh] overflow-y-auto">
+          <button
+            onClick={() => { onChange(''); setOpen(false); }}
+            className={`w-full text-left px-3 py-2 hover:bg-slate-50 flex items-center justify-between gap-2 ${
+              current === '' ? 'bg-blue-50 text-blue-700' : 'text-slate-700'
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-slate-400" />
+              <span className="font-bold text-xs">Wszystkie projekty</span>
+            </span>
+            <span className="text-[10px] font-mono opacity-60">
+              {projects.reduce((s, p) => s + (p.done_count ?? 0), 0)}/{projects.reduce((s, p) => s + (p.task_count ?? 0), 0)}
+            </span>
+          </button>
+          <button
+            onClick={() => { onChange('null'); setOpen(false); }}
+            className={`w-full text-left px-3 py-2 hover:bg-slate-50 flex items-center justify-between gap-2 border-t border-slate-100 ${
+              current === 'null' ? 'bg-amber-50 text-amber-700' : 'text-slate-700'
+            }`}
+            title="Zadania bez przypisanego projektu (backlog/inbox) — PM przypisze do projektu"
+          >
+            <span className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-amber-500" />
+              <span className="font-bold text-xs">📥 Backlog</span>
+            </span>
+            <span className="text-[10px] font-mono opacity-60">{backlogCount}</span>
+          </button>
+          {rootProjects.length > 0 && (
+            <div className="border-t border-slate-100 mt-1 pt-1">
+              <div className="px-3 py-1 text-[10px] font-black uppercase tracking-widest text-slate-400">Projekty</div>
+              {rootProjects.map(p => (
+                <div key={p.slug}>
+                  {renderOption(p, 0)}
+                  {renderSubtree(p, 1)}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

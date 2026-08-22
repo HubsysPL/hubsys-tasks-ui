@@ -1,0 +1,1503 @@
+#!/usr/bin/env php
+<?php
+
+/**
+ * Hubsys Ecosystem Task Manager (CLI Jira / Kanban)
+ * Modern, ultra-fast task organizer for ecosystem development.
+ */
+
+declare(strict_types=1);
+
+// ---- Backend selection: PostgreSQL (Supabase) lub SQLite (fallback) ----
+$pgDsn    = getenv('TASKS_DB_PG_DSN') ?: (getenv('PG_DSN') ?: '');
+$pgUser   = getenv('TASKS_DB_PG_USER') ?: (getenv('PG_USER') ?: '');
+$pgPass   = getenv('TASKS_DB_PG_PASSWORD') ?: (getenv('PG_PASSWORD') ?: (getenv('PGPASS') ?: ''));
+$usePg    = $pgDsn !== '';
+
+/** Dialekt: 'sqlite' lub 'pg'. Używane przez helper do generowania schema SQL. */
+$DB_DIALECT = $usePg ? 'pg' : 'sqlite';
+
+if ($usePg) {
+    try {
+        $db = new PDO($pgDsn, $pgUser, $pgPass, [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        ]);
+    } catch (Throwable $e) {
+        fwrite(STDERR, "Błąd połączenia PostgreSQL: " . $e->getMessage() . PHP_EOL);
+        exit(1);
+    }
+} else {
+    $homeDir = getenv('TASKS_DB') ? dirname(getenv('TASKS_DB')) : (getenv('HOME') ?: (getenv('USERPROFILE') ?: '/home/lukasz'));
+    $dbDir = $homeDir . '/.hubsys-tasks';
+    if (!is_dir($dbDir)) { @mkdir($dbDir, 0755, true); }
+    $dbPath = getenv('TASKS_DB') ?: ($dbDir . '/tasks.db');
+    try {
+        $db = new PDO("sqlite:{$dbPath}");
+        $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        $db->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {
+        fwrite(STDERR, "Błąd połączenia SQLite: " . $e->getMessage() . PHP_EOL);
+        exit(1);
+    }
+}
+
+// ---- Schema (dialektowo) ----
+function schema_sql(string $dialect): string {
+    $T = $dialect === 'pg' ? 'TIMESTAMP' : 'DATETIME';
+    $AUTO = $dialect === 'pg' ? 'BIGSERIAL' : 'INTEGER';
+    $BOOL = $dialect === 'pg' ? 'BOOLEAN NOT NULL DEFAULT TRUE' : 'INTEGER NOT NULL DEFAULT 1';
+    return "
+        CREATE TABLE IF NOT EXISTS tasks (
+            id TEXT PRIMARY KEY,
+            project TEXT NOT NULL,
+            title TEXT NOT NULL,
+            description TEXT,
+            status TEXT NOT NULL DEFAULT 'TODO',
+            priority TEXT NOT NULL DEFAULT 'MEDIUM',
+            tags TEXT,
+            branch TEXT,
+            parent_id TEXT,
+            estimate_min INTEGER,
+            created_at {$T} NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at {$T} NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            completed_at {$T}
+        );
+        CREATE TABLE IF NOT EXISTS task_notes (
+            id {$AUTO} PRIMARY KEY,
+            task_id TEXT NOT NULL,
+            note TEXT NOT NULL,
+            created_at {$T} NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS task_links (
+            id {$AUTO} PRIMARY KEY,
+            source_id TEXT NOT NULL,
+            target_id TEXT NOT NULL,
+            link_type TEXT NOT NULL,
+            created_at {$T} NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(source_id, target_id, link_type)
+        );
+        CREATE TABLE IF NOT EXISTS time_entries (
+            id {$AUTO} PRIMARY KEY,
+            task_id TEXT NOT NULL,
+            agent_name TEXT NOT NULL,
+            minutes INTEGER NOT NULL,
+            note TEXT,
+            started_at {$T} NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS projects (
+            slug TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            prefix TEXT NOT NULL DEFAULT 'HUB',
+            description TEXT,
+            color TEXT NOT NULL DEFAULT 'blue',
+            is_active {$BOOL},
+            status TEXT NOT NULL DEFAULT 'active',
+            logo_url TEXT,
+            repository_url TEXT,
+            website TEXT,
+            contact_email TEXT,
+            matrix_room_id TEXT,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at {$T} NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS team_members (
+            id {$AUTO} PRIMARY KEY,
+            project_slug TEXT NOT NULL,
+            name TEXT NOT NULL,
+            role TEXT DEFAULT 'member',
+            created_at {$T} NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(project_slug, name)
+        );
+        CREATE TABLE IF NOT EXISTS task_assignees (
+            task_id TEXT NOT NULL,
+            member_id INTEGER NOT NULL,
+            PRIMARY KEY (task_id, member_id)
+        );
+        CREATE TABLE IF NOT EXISTS api_keys (
+            id {$AUTO} PRIMARY KEY,
+            agent_name TEXT UNIQUE NOT NULL,
+            key_hash TEXT NOT NULL,
+            key_prefix TEXT NOT NULL,
+            created_at {$T} NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            last_used_at {$T},
+            revoked_at {$T}
+        );
+        CREATE TABLE IF NOT EXISTS audit_log (
+            id {$AUTO} PRIMARY KEY,
+            agent_name TEXT NOT NULL,
+            action TEXT NOT NULL,
+            target_id TEXT,
+            method TEXT,
+            path TEXT,
+            before_json TEXT,
+            after_json TEXT,
+            ip TEXT,
+            status_code INTEGER,
+            created_at {$T} NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project);
+        CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
+        CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_id);
+        CREATE INDEX IF NOT EXISTS idx_audit_agent ON audit_log(agent_name);
+        CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at);
+        CREATE INDEX IF NOT EXISTS idx_links_source ON task_links(source_id);
+        CREATE INDEX IF NOT EXISTS idx_links_target ON task_links(target_id);
+        CREATE INDEX IF NOT EXISTS idx_time_task ON time_entries(task_id);
+    ";
+}
+
+try {
+    foreach (explode(';', schema_sql($DB_DIALECT)) as $stmt) {
+        $s = trim($stmt);
+        if ($s !== '') $db->exec($s);
+    }
+    // Dodaj FK (idempotent) - w SQLite są domyślnie wyłączone, w PG włączone
+    if ($DB_DIALECT === 'sqlite') {
+        $db->exec('PRAGMA foreign_keys = ON');
+    }
+    // Foreign keys (PG: ALTER TABLE ADD CONSTRAINT)
+    if ($DB_DIALECT === 'pg') {
+        $pgFks = [
+            "ALTER TABLE tasks ADD CONSTRAINT fk_tasks_parent FOREIGN KEY (parent_id) REFERENCES tasks(id) ON DELETE SET NULL",
+            "ALTER TABLE task_notes ADD CONSTRAINT fk_notes_task FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE",
+            "ALTER TABLE task_links ADD CONSTRAINT fk_links_src FOREIGN KEY (source_id) REFERENCES tasks(id) ON DELETE CASCADE",
+            "ALTER TABLE task_links ADD CONSTRAINT fk_links_tgt FOREIGN KEY (target_id) REFERENCES tasks(id) ON DELETE CASCADE",
+            "ALTER TABLE time_entries ADD CONSTRAINT fk_time_task FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE",
+            "ALTER TABLE task_assignees ADD CONSTRAINT fk_assign_task FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE",
+            "ALTER TABLE task_assignees ADD CONSTRAINT fk_assign_member FOREIGN KEY (member_id) REFERENCES team_members(id) ON DELETE CASCADE",
+        ];
+        foreach ($pgFks as $fk) { try { $db->exec($fk); } catch (Throwable $e) {} }
+    }
+} catch (Throwable $e) {
+    fwrite(STDERR, "Błąd inicjalizacji schematu: " . $e->getMessage() . PHP_EOL);
+    exit(1);
+}
+
+// Helpers formatowania ANSI
+function c(string $text, string $color = 'white', bool $bold = false): string
+{
+    $colors = [
+        'black' => '30', 'red' => '31', 'green' => '32', 'yellow' => '33',
+        'blue' => '34', 'magenta' => '35', 'cyan' => '36', 'white' => '37',
+        'gray' => '90', 'gold' => '33', 'emerald' => '32', 'violet' => '35', 'sky' => '36'
+    ];
+    $code = $colors[$color] ?? '37';
+    $prefix = $bold ? "\033[1;{$code}m" : "\033[0;{$code}m";
+    return "{$prefix}{$text}\033[0m";
+}
+
+function detectCurrentProject(): string
+{
+    $cwd = getcwd() ?: '';
+    if (strpos($cwd, 'hubsys-stream') !== false) return 'stream';
+    if (strpos($cwd, 'portal-panstwowy') !== false) return 'portal';
+    if (strpos($cwd, 'nexabank') !== false) return 'nexa';
+    if (strpos($cwd, 'offerino') !== false) return 'offerino';
+    if (strpos($cwd, 'hubsys') !== false) return 'hubsys';
+    return 'hubsys';
+}
+
+function getProjectPrefix(string $project): string
+{
+    $map = [
+        'hubsys' => 'HUB',
+        'portal' => 'POR',
+        'portal-panstwowy' => 'POR',
+        'nexa' => 'NEX',
+        'nexabank' => 'NEX',
+        'offerino' => 'OFF',
+        'stream' => 'STR',
+        'hubsys-stream' => 'STR',
+        'infra' => 'INF',
+        'flow' => 'FLW',
+        'general' => 'GEN'
+    ];
+    return $map[strtolower($project)] ?? 'HUB';
+}
+
+function defaultProjects(): array
+{
+    return [
+        ['hubsys', 'Hubsys Central Bank', 'HUB', 'blue', 'Centralny bank i system podatkowy'],
+        ['nexa', 'Nexa Bank', 'NEX', 'green', 'Bank komercyjny Nexa'],
+        ['offerino', 'Offerino', 'OFF', 'yellow', 'Ogłoszenia i marketplace'],
+        ['portal', 'Portal Państwowy', 'POR', 'violet', 'Treska.xyz — portal państwowy'],
+        ['stream', 'Streaming / OBS', 'STR', 'red', 'Streaming i integracje'],
+        ['infra', 'Infrastruktura', 'INF', 'gray', 'DevOps, Docker, Coolify, serwery'],
+        ['flow', 'Flow Messenger', 'FLW', 'cyan', 'Komunikator Flow / Matrix'],
+    ];
+}
+
+function ensureProjects(PDO $db): void
+{
+    $stmt = $db->prepare("INSERT OR IGNORE INTO projects (slug, name, prefix, color, description) VALUES (:slug, :name, :prefix, :color, :description)");
+    foreach (defaultProjects() as $p) {
+        $stmt->execute(['slug' => $p[0], 'name' => $p[1], 'prefix' => $p[2], 'color' => $p[3], 'description' => $p[4]]);
+    }
+}
+
+function generateNextId(PDO $db, string $prefix): string
+{
+    $stmt = $db->prepare("SELECT id FROM tasks WHERE id LIKE :prefix ORDER BY length(id) DESC, id DESC");
+    $stmt->execute(['prefix' => "{$prefix}-%"]);
+    $rows = $stmt->fetchAll();
+
+    $maxNum = 0;
+    foreach ($rows as $r) {
+        $parts = explode('-', $r['id']);
+        if (isset($parts[1]) && is_numeric($parts[1])) {
+            $num = (int) $parts[1];
+            if ($num > $maxNum) {
+                $maxNum = $num;
+            }
+        }
+    }
+
+    return "{$prefix}-" . ($maxNum + 1);
+}
+
+function priorityBadge(string $priority): string
+{
+    switch (strtoupper($priority)) {
+        case 'CRITICAL':
+        case 'P1':
+            return c("[P1 PILNE]", 'red', true);
+        case 'HIGH':
+        case 'P2':
+            return c("[P2 WYSOKI]", 'gold', true);
+        case 'MEDIUM':
+        case 'P3':
+            return c("[P3 ŚREDNI]", 'yellow', false);
+        case 'LOW':
+        case 'P4':
+        default:
+            return c("[P4 NISKI]", 'gray', false);
+    }
+}
+
+function statusBadge(string $status): string
+{
+    switch (strtoupper($status)) {
+        case 'TODO':
+            return c("DO ZROBIENIA", 'cyan', true);
+        case 'IN_PROGRESS':
+            return c("W TOKU", 'gold', true);
+        case 'BLOCKED':
+            return c("ZABLOKOWANE", 'red', true);
+        case 'REVIEW':
+            return c("WERYFIKACJA", 'violet', true);
+        case 'DONE':
+            return c("UKOŃCZONE", 'green', true);
+        default:
+            return $status;
+    }
+}
+
+// Parsowanie argumentów
+$argvCopy = array_slice($argv, 1);
+$cmd = $argvCopy[0] ?? 'board';
+$subArgs = array_slice($argvCopy, 1);
+
+ensureProjects($db);
+
+// ROUTER KOMEND
+switch ($cmd) {
+    case 'board':
+    case 'b':
+        renderKanbanBoard($db, $subArgs);
+        break;
+
+    case 'list':
+    case 'ls':
+        renderTaskList($db, $subArgs);
+        break;
+
+    case 'add':
+    case 'new':
+    case 'create':
+        addTask($db, $subArgs);
+        break;
+
+    case 'start':
+        updateTaskStatus($db, $subArgs[0] ?? null, 'IN_PROGRESS');
+        break;
+
+    case 'done':
+    case 'finish':
+        updateTaskStatus($db, $subArgs[0] ?? null, 'DONE');
+        break;
+
+    case 'block':
+        updateTaskStatus($db, $subArgs[0] ?? null, 'BLOCKED', implode(' ', array_slice($subArgs, 1)));
+        break;
+
+    case 'review':
+        updateTaskStatus($db, $subArgs[0] ?? null, 'REVIEW');
+        break;
+
+    case 'todo':
+        updateTaskStatus($db, $subArgs[0] ?? null, 'TODO');
+        break;
+
+    case 'show':
+    case 'view':
+        showTaskDetails($db, $subArgs[0] ?? null);
+        break;
+
+    case 'note':
+        addTaskNote($db, $subArgs[0] ?? null, implode(' ', array_slice($subArgs, 1)));
+        break;
+
+    case 'subtask':
+        addSubtask($db, $subArgs);
+        break;
+
+    case 'link':
+        linkTask($db, $subArgs);
+        break;
+
+    case 'unlink':
+        unlinkTask($db, $subArgs);
+        break;
+
+    case 'estimate':
+        setEstimate($db, $subArgs);
+        break;
+
+    case 'log':
+        logTime($db, $subArgs);
+        break;
+
+    case 'time':
+        showTime($db, $subArgs);
+        break;
+
+    case 'delete':
+    case 'rm':
+        deleteTask($db, $subArgs[0] ?? null);
+        break;
+
+    case 'export':
+        exportTasksToMarkdown($db, $subArgs);
+        break;
+
+    case 'projects':
+    case 'project':
+        manageProjects($db, $subArgs);
+        break;
+
+    case 'assign':
+        assignTask($db, $subArgs);
+        break;
+
+    case 'member':
+        manageMembers($db, $subArgs);
+        break;
+
+    case 'stats':
+        renderStats($db);
+        break;
+
+    case 'seed-initial':
+        seedInitialTasks($db);
+        break;
+
+    case 'key':
+        manageKeys($db, $subArgs);
+        break;
+
+    case 'api':
+        runApiServer($subArgs);
+        break;
+
+    case 'context':
+        renderContext($db, $subArgs);
+        break;
+
+    case 'audit':
+        renderAudit($db, $subArgs);
+        break;
+
+    case 'help':
+    case '--help':
+    default:
+        renderHelp();
+        break;
+}
+
+// --- FUNKCJE KANBAN I LISTY ---
+
+function renderKanbanBoard(PDO $db, array $args): void
+{
+    $filterProject = null;
+    foreach ($args as $a) {
+        if (str_starts_with($a, '--project=') || str_starts_with($a, '-p=')) {
+            $filterProject = explode('=', $a)[1];
+        }
+    }
+
+    $sql = "SELECT * FROM tasks";
+    $params = [];
+    if ($filterProject) {
+        $sql .= " WHERE project = :p";
+        $params['p'] = $filterProject;
+    }
+    $sql .= " ORDER BY CASE priority WHEN 'CRITICAL' THEN 1 WHEN 'HIGH' THEN 2 WHEN 'MEDIUM' THEN 3 ELSE 4 END, created_at DESC";
+
+    $stmt = $db->prepare($sql);
+    $stmt->execute($params);
+    $tasks = $stmt->fetchAll();
+
+    if (empty($tasks)) {
+        echo "\n" . c(" 𝕳 HUBSYS TASK BOARD ", 'gold', true) . "\n";
+        echo c("────────────────────────────────────────────────────────────────────────────", 'blue') . "\n";
+        echo " Brak zadań w bazie. Dodaj pierwsze zadanie wpisując:\n";
+        echo "   " . c("task add \"Nazwa zadania\" --priority=high --tag=wdo", 'yellow') . "\n";
+        echo " Lub zaimportuj początkowy stan z TODO.md:\n";
+        echo "   " . c("task seed-initial", 'yellow') . "\n\n";
+        return;
+    }
+
+    $columns = [
+        'TODO' => ['title' => '📋 DO ZROBIENIA', 'color' => 'cyan', 'items' => []],
+        'IN_PROGRESS' => ['title' => '⚡ W TOKU', 'color' => 'gold', 'items' => []],
+        'BLOCKED' => ['title' => '⛔ ZABLOKOWANE', 'color' => 'red', 'items' => []],
+        'DONE' => ['title' => '✅ UKOŃCZONE', 'color' => 'green', 'items' => []]
+    ];
+
+    foreach ($tasks as $t) {
+        $st = strtoupper($t['status']);
+        if ($st === 'REVIEW') $st = 'IN_PROGRESS';
+        if (isset($columns[$st])) {
+            $columns[$st]['items'][] = $t;
+        } else {
+            $columns['TODO']['items'][] = $t;
+        }
+    }
+
+    echo "\n" . c(" 𝕳 HUBSYS KANBAN BOARD • ZARZĄDZANIE PROJEKTAMI ", 'gold', true);
+    if ($filterProject) {
+        echo c(" [Projekt: " . strtoupper($filterProject) . "]", 'white', true);
+    }
+    echo "\n" . c("────────────────────────────────────────────────────────────────────────────────────────", 'blue') . "\n";
+
+    foreach ($columns as $statusKey => $col) {
+        $count = count($col['items']);
+        echo "\n " . c("{$col['title']} ({$count})", $col['color'], true) . "\n";
+        echo c(" ──────────────────────────────────────────────────────────────────────────────────────", 'gray') . "\n";
+
+        if (empty($col['items'])) {
+            echo c("   (Brak zadań w tej kolumnie)\n", 'gray');
+            continue;
+        }
+
+        foreach ($col['items'] as $task) {
+            $idBadge = c(" " . $task['id'] . " ", 'white', true);
+            $pBadge = priorityBadge($task['priority']);
+            $projBadge = c("[" . strtoupper($task['project']) . "]", 'blue');
+            $tagsStr = $task['tags'] ? c(" #" . str_replace(',', ' #', $task['tags']), 'magenta') : '';
+
+            $title = $task['title'];
+            if ($statusKey === 'DONE') {
+                $title = c($title, 'gray');
+            } else {
+                $title = c($title, 'white', true);
+            }
+
+            $assignees = taskAssignees($db, $task['id']);
+            $assigneeStr = !empty($assignees) ? c(" 👤" . implode(' 👤', array_column($assignees, 'name')), 'sky') : '';
+
+            echo "  • {$idBadge} {$pBadge} {$projBadge} {$title}{$tagsStr}{$assigneeStr}\n";
+        }
+    }
+
+    echo "\n" . c("────────────────────────────────────────────────────────────────────────────────────────", 'blue') . "\n";
+    echo "  " . c("task add \"Tytuł\"", 'yellow') . " | " . c("task start <ID>", 'yellow') . " | " . c("task done <ID>", 'yellow') . " | " . c("task show <ID>", 'yellow') . " | " . c("task list", 'yellow') . "\n\n";
+}
+
+function renderTaskList(PDO $db, array $args): void
+{
+    $filterProject = null;
+    $filterStatus = null;
+
+    foreach ($args as $a) {
+        if (str_starts_with($a, '--project=') || str_starts_with($a, '-p=')) {
+            $filterProject = explode('=', $a)[1];
+        }
+        if (str_starts_with($a, '--status=') || str_starts_with($a, '-s=')) {
+            $filterStatus = strtoupper(explode('=', $a)[1]);
+        }
+    }
+
+    $sql = "SELECT * FROM tasks WHERE 1=1";
+    $params = [];
+    if ($filterProject) {
+        $sql .= " AND project = :p";
+        $params['p'] = $filterProject;
+    }
+    if ($filterStatus) {
+        $sql .= " AND status = :s";
+        $params['s'] = $filterStatus;
+    }
+    $sql .= " ORDER BY CASE status WHEN 'IN_PROGRESS' THEN 1 WHEN 'BLOCKED' THEN 2 WHEN 'TODO' THEN 3 ELSE 4 END, CASE priority WHEN 'CRITICAL' THEN 1 WHEN 'HIGH' THEN 2 WHEN 'MEDIUM' THEN 3 ELSE 4 END";
+
+    $stmt = $db->prepare($sql);
+    $stmt->execute($params);
+    $tasks = $stmt->fetchAll();
+
+    echo "\n" . c(" 𝕳 LISTA ZADAŃ EKOSYSTEMU ", 'gold', true) . "\n";
+    echo c("────────────────────────────────────────────────────────────────────────────────────────────────", 'blue') . "\n";
+    printf(" %-10s %-12s %-15s %-12s %s\n", "ID", "PROJEKT", "STATUS", "PRIORYTET", "TYTUŁ");
+    echo c("────────────────────────────────────────────────────────────────────────────────────────────────", 'gray') . "\n";
+
+    foreach ($tasks as $t) {
+        $assignees = taskAssignees($db, $t['id']);
+        $assigneeStr = !empty($assignees) ? c(" 👤" . implode(' 👤', array_column($assignees, 'name')), 'sky') : '';
+        printf(
+            " %-10s %-12s %-25s %-22s %s%s\n",
+            c($t['id'], 'white', true),
+            strtoupper($t['project']),
+            statusBadge($t['status']),
+            priorityBadge($t['priority']),
+            $t['title'],
+            $assigneeStr
+        );
+    }
+    echo c("────────────────────────────────────────────────────────────────────────────────────────────────", 'blue') . "\n\n";
+}
+
+function addTask(PDO $db, array $args): void
+{
+    $titleParts = [];
+    $project = detectCurrentProject();
+    $priority = 'MEDIUM';
+    $tags = '';
+    $desc = '';
+    $parentId = null;
+    $estimateMin = null;
+
+    for ($i = 0; $i < count($args); $i++) {
+        $arg = $args[$i];
+        if (str_starts_with($arg, '--project=')) {
+            $project = explode('=', $arg)[1];
+        } elseif ($arg === '-p' && isset($args[$i + 1])) {
+            $project = $args[++$i];
+        } elseif (str_starts_with($arg, '--priority=')) {
+            $priority = strtoupper(explode('=', $arg)[1]);
+        } elseif ($arg === '--high' || $arg === '-h') {
+            $priority = 'HIGH';
+        } elseif ($arg === '--critical' || $arg === '-c') {
+            $priority = 'CRITICAL';
+        } elseif (str_starts_with($arg, '--tag=') || str_starts_with($arg, '--tags=')) {
+            $tags = explode('=', $arg)[1];
+        } elseif (str_starts_with($arg, '--desc=') || str_starts_with($arg, '-d=')) {
+            $desc = explode('=', $arg)[1];
+        } elseif ($arg === '-d' && isset($args[$i + 1])) {
+            $desc = $args[++$i];
+        } elseif (str_starts_with($arg, '--parent=')) {
+            $parentId = strtoupper(explode('=', $arg, 2)[1]);
+        } elseif (str_starts_with($arg, '--estimate=')) {
+            $estimateMin = (int)explode('=', $arg, 2)[1];
+        } else {
+            $titleParts[] = $arg;
+        }
+    }
+
+    $title = trim(implode(' ', $titleParts));
+    if (empty($title)) {
+        echo c(" ✗ Błąd: ", 'red', true) . "Podaj tytuł zadania, np: task add \"Wdrożenie CIT\" --priority=high\n";
+        exit(1);
+    }
+
+    // walidacja parent
+    if ($parentId) {
+        $pStmt = $db->prepare("SELECT id FROM tasks WHERE id = :pid");
+        $pStmt->execute(['pid' => $parentId]);
+        if (!$pStmt->fetch()) {
+            echo c(" ✗ Błąd: ", 'red', true) . "Parent {$parentId} nie istnieje.\n";
+            exit(1);
+        }
+    }
+
+    $prefix = getProjectPrefix($project);
+    $id = generateNextId($db, $prefix);
+
+    $stmt = $db->prepare("INSERT INTO tasks (id, project, title, description, status, priority, tags, parent_id, estimate_min) VALUES (:id, :project, :title, :description, 'TODO', :priority, :tags, :parent_id, :estimate_min)");
+    $stmt->execute([
+        'id' => $id,
+        'project' => strtolower($project),
+        'title' => $title,
+        'description' => $desc,
+        'priority' => $priority,
+        'tags' => $tags,
+        'parent_id' => $parentId,
+        'estimate_min' => $estimateMin
+    ]);
+
+    echo "\n" . c(" ✓ Utworzono zadanie: ", 'green', true) . c($id, 'gold', true) . " • " . c($title, 'white', true) . "\n";
+    echo "   Projekt: " . strtoupper($project) . " | Priorytet: " . priorityBadge($priority) . ($tags ? " | Tagi: #{$tags}" : "") . ($parentId ? " | Subtask: " . c($parentId, 'cyan') : "") . ($estimateMin ? " | Est: {$estimateMin}min" : "") . "\n\n";
+}
+
+function addSubtask(PDO $db, array $args): void
+{
+    // task subtask <PARENT_ID> "tytuł" [--priority=...] [--tag=...]
+    if (count($args) < 2) {
+        echo c(" ✗ Błąd: ", 'red', true) . "Użycie: task subtask <PARENT_ID> \"Tytuł subtaska\" [--priority=high]\n";
+        exit(1);
+    }
+    $parentId = strtoupper($args[0]);
+    array_shift($args);
+    // dodaj --parent automatycznie do addTask
+    $args[] = "--parent={$parentId}";
+    addTask($db, $args);
+}
+
+function updateTaskStatus(PDO $db, ?string $id, string $status, string $note = ''): void
+{
+    if (!$id) {
+        echo c(" ✗ Błąd: ", 'red', true) . "Podaj ID zadania (np. HUB-1).\n";
+        exit(1);
+    }
+
+    $id = strtoupper($id);
+    $stmt = $db->prepare("SELECT * FROM tasks WHERE id = :id");
+    $stmt->execute(['id' => $id]);
+    $task = $stmt->fetch();
+
+    if (!$task) {
+        echo c(" ✗ Błąd: ", 'red', true) . "Nie znaleziono zadania o ID {$id}.\n";
+        exit(1);
+    }
+
+    $completedAt = ($status === 'DONE') ? date('Y-m-d H:i:s') : null;
+    $stmt = $db->prepare("UPDATE tasks SET status = :status, updated_at = CURRENT_TIMESTAMP, completed_at = :completed_at WHERE id = :id");
+    $stmt->execute(['status' => $status, 'completed_at' => $completedAt, 'id' => $id]);
+
+    if (!empty($note)) {
+        $nStmt = $db->prepare("INSERT INTO task_notes (task_id, note) VALUES (:id, :note)");
+        $nStmt->execute(['id' => $id, 'note' => $note]);
+    }
+
+    echo "\n" . c(" ✓ Zadanie ", 'green', true) . c($id, 'gold', true) . " zmieniło status na: " . statusBadge($status) . "\n";
+    echo "   Tytuł: " . c($task['title'], 'white', true) . ($note ? "\n   Notatka: {$note}" : "") . "\n\n";
+}
+
+function addTaskNote(PDO $db, ?string $id, string $note): void
+{
+    if (!$id || empty($note)) {
+        echo c(" ✗ Błąd: ", 'red', true) . "Użycie: task note <ID> \"Treść notatki\"\n";
+        exit(1);
+    }
+
+    $id = strtoupper($id);
+    $stmt = $db->prepare("INSERT INTO task_notes (task_id, note) VALUES (:id, :note)");
+    $stmt->execute(['id' => $id, 'note' => $note]);
+
+    echo "\n" . c(" ✓ Dodano notatkę do zadania ", 'green', true) . c($id, 'gold', true) . "\n\n";
+}
+
+function linkTask(PDO $db, array $args): void
+{
+    // task link <SRC_ID> <type:blocks|blocked_by|relates_to|duplicates> <TGT_ID>
+    if (count($args) < 3) {
+        echo c(" ✗ Błąd: ", 'red', true) . "Użycie: task link <SRC> <type> <TGT>\n   typy: blocks, blocked_by, relates_to, duplicates\n";
+        exit(1);
+    }
+    $src = strtoupper($args[0]);
+    $type = strtolower($args[1]);
+    $tgt = strtoupper($args[2]);
+    if (!in_array($type, ['blocks', 'blocked_by', 'relates_to', 'duplicates'])) {
+        echo c(" ✗ Błąd: ", 'red', true) . "Nieznany typ '{$type}'. Dostępne: blocks, blocked_by, relates_to, duplicates\n";
+        exit(1);
+    }
+    if ($src === $tgt) {
+        echo c(" ✗ Błąd: ", 'red', true) . "Nie można linkować zadania do siebie.\n";
+        exit(1);
+    }
+    foreach ([$src, $tgt] as $tid) {
+        $t = $db->prepare("SELECT id FROM tasks WHERE id = :id");
+        $t->execute(['id' => $tid]);
+        if (!$t->fetch()) { echo c(" ✗ Błąd: ", 'red', true) . "Zadanie {$tid} nie istnieje.\n"; exit(1); }
+    }
+    try {
+        $db->prepare("INSERT INTO task_links (source_id, target_id, link_type) VALUES (?, ?, ?)")
+           ->execute([$src, $tgt, $type]);
+        echo "\n" . c(" ✓ Powiązano: ", 'green', true) . c($src, 'gold') . " {$type}→ " . c($tgt, 'gold') . "\n\n";
+    } catch (Exception $e) {
+        echo c(" ✗ Błąd: ", 'red', true) . "Link już istnieje.\n";
+        exit(1);
+    }
+}
+
+function unlinkTask(PDO $db, array $args): void
+{
+    // task unlink <SRC> <type> <TGT>  (lub task unlink <SRC> usunie wszystkie z SRC)
+    if (count($args) < 1) {
+        echo c(" ✗ Błąd: ", 'red', true) . "Użycie: task unlink <SRC> [type] [TGT]\n";
+        exit(1);
+    }
+    $src = strtoupper($args[0]);
+    if (count($args) === 1) {
+        $cnt = $db->prepare("DELETE FROM task_links WHERE source_id = ? OR target_id = ?");
+        $cnt->execute([$src, $src]);
+        echo "\n" . c(" ✓ Usunięto wszystkie linki z/do ", 'green', true) . c($src, 'gold') . "\n\n";
+    } elseif (count($args) === 3) {
+        $type = strtolower($args[1]);
+        $tgt = strtoupper($args[2]);
+        $db->prepare("DELETE FROM task_links WHERE source_id = ? AND target_id = ? AND link_type = ?")
+           ->execute([$src, $tgt, $type]);
+        echo "\n" . c(" ✓ Usunięto link ", 'green', true) . c("{$src} {$type}→ {$tgt}", 'gold') . "\n\n";
+    } else {
+        echo c(" ✗ Błąd: ", 'red', true) . "Użycie: task unlink <SRC> [type] [TGT]\n";
+        exit(1);
+    }
+}
+
+function setEstimate(PDO $db, array $args): void
+{
+    // task estimate <ID> <minuty>
+    if (count($args) < 2) {
+        echo c(" ✗ Błąd: ", 'red', true) . "Użycie: task estimate <ID> <minuty>\n";
+        exit(1);
+    }
+    $id = strtoupper($args[0]);
+    $min = (int)$args[1];
+    if ($min < 0) { echo c(" ✗ Błąd: ", 'red', true) . "Minuty muszą być >= 0.\n"; exit(1); }
+    $t = $db->prepare("SELECT id FROM tasks WHERE id = ?");
+    $t->execute([$id]);
+    if (!$t->fetch()) { echo c(" ✗ Błąd: ", 'red', true) . "Zadanie {$id} nie istnieje.\n"; exit(1); }
+    $db->prepare("UPDATE tasks SET estimate_min = ? WHERE id = ?")->execute([$min, $id]);
+    echo "\n" . c(" ✓ Ustawiono estimate ", 'green', true) . c($id, 'gold') . " = {$min}min\n\n";
+}
+
+function logTime(PDO $db, array $args): void
+{
+    // task log <ID> <minuty> ["notatka"]
+    if (count($args) < 2) {
+        echo c(" ✗ Błąd: ", 'red', true) . "Użycie: task log <ID> <minuty> [\"notatka\"]\n";
+        exit(1);
+    }
+    $id = strtoupper($args[0]);
+    $min = (int)$args[1];
+    if ($min <= 0) { echo c(" ✗ Błąd: ", 'red', true) . "Minuty muszą być > 0.\n"; exit(1); }
+    $note = count($args) >= 3 ? implode(' ', array_slice($args, 2)) : null;
+    $t = $db->prepare("SELECT id FROM tasks WHERE id = ?");
+    $t->execute([$id]);
+    if (!$t->fetch()) { echo c(" ✗ Błąd: ", 'red', true) . "Zadanie {$id} nie istnieje.\n"; exit(1); }
+    $agent = getenv('USER') ?: getenv('USERNAME') ?: 'cli';
+    $db->prepare("INSERT INTO time_entries (task_id, agent_name, minutes, note) VALUES (?, ?, ?, ?)")
+       ->execute([$id, $agent, $min, $note]);
+    echo "\n" . c(" ✓ Zalogowano ", 'green', true) . "{$min}min" . ($note ? " (" . c($note, 'white') . ")" : "") . " na " . c($id, 'gold') . " (agent: {$agent})\n\n";
+}
+
+function showTime(PDO $db, array $args): void
+{
+    $id = strtoupper($args[0] ?? '');
+    if (!$id) {
+        // globalny raport
+        $rows = $db->query("SELECT task_id, agent_name, SUM(minutes) AS m, COUNT(*) AS entries FROM time_entries GROUP BY task_id, agent_name ORDER BY task_id")->fetchAll();
+        echo "\n" . c(" 𝕳 TIME ENTRIES (agregat per zadanie)", 'gold', true) . "\n";
+        echo c("────────────────────────────────────────────────────────", 'blue') . "\n";
+        foreach ($rows as $r) {
+            echo "  " . c($r['task_id'], 'gold') . " • {$r['agent_name']}: " . c("{$r['m']}min", 'cyan') . " ({$r['entries']} sesji)\n";
+        }
+        echo "\n";
+        return;
+    }
+    $t = $db->prepare("SELECT id, title, estimate_min FROM tasks WHERE id = ?");
+    $t->execute([$id]);
+    $task = $t->fetch();
+    if (!$task) { echo c(" ✗ Błąd: ", 'red', true) . "Zadanie {$id} nie istnieje.\n"; exit(1); }
+    $rows = $db->prepare("SELECT * FROM time_entries WHERE task_id = ? ORDER BY started_at DESC");
+    $rows->execute([$id]);
+    $entries = $rows->fetchAll();
+    $total = array_sum(array_column($entries, 'minutes'));
+    echo "\n" . c(" 𝕳 TIME REPORT: ", 'gold', true) . c($id, 'white', true) . " • " . c($task['title'], 'white') . "\n";
+    echo c("────────────────────────────────────────────────────────────────────────────", 'blue') . "\n";
+    echo "  Estimate: " . ($task['estimate_min'] ?? 'n/a') . "min | Zalogowano: " . c("{$total}min", 'cyan', true) . "\n";
+    foreach ($entries as $e) {
+        echo "  [" . c($e['started_at'], 'gray') . "] " . c("{$e['minutes']}min", 'cyan') . " • {$e['agent_name']}" . ($e['note'] ? " — {$e['note']}" : "") . "\n";
+    }
+    echo "\n";
+}
+
+function taskAssignees(PDO $db, string $taskId): array
+{
+    $stmt = $db->prepare("SELECT m.name, m.role FROM task_assignees a
+        JOIN team_members m ON m.id = a.member_id WHERE a.task_id = :id ORDER BY m.name");
+    $stmt->execute(['id' => $taskId]);
+    return $stmt->fetchAll();
+}
+
+function showTaskDetails(PDO $db, ?string $id): void
+{
+    if (!$id) {
+        echo c(" ✗ Błąd: ", 'red', true) . "Podaj ID zadania (np. HUB-1).\n";
+        exit(1);
+    }
+
+    $id = strtoupper($id);
+    $stmt = $db->prepare("SELECT * FROM tasks WHERE id = :id");
+    $stmt->execute(['id' => $id]);
+    $task = $stmt->fetch();
+
+    if (!$task) {
+        echo c(" ✗ Błąd: ", 'red', true) . "Nie znaleziono zadania {$id}.\n";
+        exit(1);
+    }
+
+    $nStmt = $db->prepare("SELECT * FROM task_notes WHERE task_id = :id ORDER BY created_at ASC");
+    $nStmt->execute(['id' => $id]);
+    $notes = $nStmt->fetchAll();
+
+    // parent
+    $parent = null;
+    if (!empty($task['parent_id'])) {
+        $pStmt = $db->prepare("SELECT id, title FROM tasks WHERE id = :pid");
+        $pStmt->execute(['pid' => $task['parent_id']]);
+        $parent = $pStmt->fetch();
+    }
+
+    // subtasks + progress
+    $subStmt = $db->prepare("SELECT id, title, status, priority FROM tasks WHERE parent_id = :id ORDER BY created_at ASC");
+    $subStmt->execute(['id' => $id]);
+    $subs = $subStmt->fetchAll();
+    $subDone = 0;
+    foreach ($subs as $s) if (strtoupper($s['status']) === 'DONE') $subDone++;
+    $subTotal = count($subs);
+    $subProgress = $subTotal > 0 ? round(($subDone / $subTotal) * 100) : null;
+
+    // links
+    $lkSrc = $db->prepare("SELECT tl.link_type, t.id, t.title FROM task_links tl JOIN tasks t ON t.id = tl.target_id WHERE tl.source_id = :id");
+    $lkSrc->execute(['id' => $id]);
+    $outLinks = $lkSrc->fetchAll();
+    $lkTgt = $db->prepare("SELECT tl.link_type, t.id, t.title FROM task_links tl JOIN tasks t ON t.id = tl.source_id WHERE tl.target_id = :id");
+    $lkTgt->execute(['id' => $id]);
+    $inLinks = $lkTgt->fetchAll();
+
+    // time
+    $tEst = $task['estimate_min'] ?? null;
+    $tLog = $db->prepare("SELECT COALESCE(SUM(minutes),0) FROM time_entries WHERE task_id = :id");
+    $tLog->execute(['id' => $id]);
+    $logged = (int)$tLog->fetchColumn();
+
+    echo "\n" . c(" 𝕳 KARTA ZADANIA: ", 'gold', true) . c($task['id'], 'white', true) . "\n";
+    echo c("────────────────────────────────────────────────────────────────────────────", 'blue') . "\n";
+    echo "  " . c("Tytuł:        ", 'cyan') . c($task['title'], 'white', true) . "\n";
+    echo "  " . c("Projekt:      ", 'cyan') . strtoupper($task['project']) . "\n";
+    echo "  " . c("Status:       ", 'cyan') . statusBadge($task['status']) . "\n";
+    echo "  " . c("Priorytet:    ", 'cyan') . priorityBadge($task['priority']) . "\n";
+    echo "  " . c("Tagi:         ", 'cyan') . ($task['tags'] ? '#' . str_replace(',', ' #', $task['tags']) : '-') . "\n";
+    if ($parent) {
+        echo "  " . c("Parent:       ", 'cyan') . c($parent['id'], 'gold') . " • " . c($parent['title'], 'white') . "\n";
+    }
+    if ($subTotal > 0) {
+        echo "  " . c("Subtaski:     ", 'cyan') . "{$subDone}/{$subTotal} done ({$subProgress}%)\n";
+    }
+    if (count($outLinks) + count($inLinks) > 0) {
+        $lkParts = [];
+        foreach ($outLinks as $l) $lkParts[] = "[{$l['link_type']}] → " . c($l['id'], 'gold') . " ({$l['title']})";
+        foreach ($inLinks as $l) $lkParts[] = "[{$l['link_type']}] ← " . c($l['id'], 'gold') . " ({$l['title']})";
+        echo "  " . c("Linki:        ", 'cyan') . implode("; ", $lkParts) . "\n";
+    }
+    if ($tEst || $logged > 0) {
+        echo "  " . c("Czas:         ", 'cyan') . ($tEst ? "Est: {$tEst}min" : "") . ($tEst && $logged ? " | " : "") . ($logged > 0 ? "Zalogowano: {$logged}min" : "") . "\n";
+    }
+    echo "  " . c("Utworzono:    ", 'cyan') . $task['created_at'] . "\n";
+
+    $assignees = taskAssignees($db, $task['id']);
+    if (!empty($assignees)) {
+        $names = array_map(fn($a) => $a['name'] . ($a['role'] !== 'member' ? " (" . $a['role'] . ")" : ''), $assignees);
+        echo "  " . c("Przydzieleni: ", 'cyan') . implode(', ', array_map(fn($n) => c($n, 'white', true), $names)) . "\n";
+    }
+
+    if ($task['completed_at']) {
+        echo "  " . c("Ukończono:    ", 'cyan') . c($task['completed_at'], 'green') . "\n";
+    }
+
+    if (!empty($task['description'])) {
+        echo "\n  " . c("Opis techniczny / Wymagania:", 'yellow', true) . "\n";
+        echo "  " . str_replace("\n", "\n  ", $task['description']) . "\n";
+    }
+
+    if ($subTotal > 0) {
+        echo "\n  " . c("Drzewo subtasków:", 'yellow', true) . "\n";
+        foreach ($subs as $s) {
+            $st = strtoupper($s['status']);
+            $icon = $st === 'DONE' ? '[OK]' : ($st === 'IN_PROGRESS' ? '[..]' : ($st === 'BLOCKED' ? '[!!]' : '[ ]'));
+            echo "    {$icon} " . c($s['id'], 'gold') . " • " . c($s['title'], 'white') . " " . priorityBadge($s['priority']) . "\n";
+        }
+    }
+
+    if (!empty($notes)) {
+        echo "\n  " . c("Dziennik / Notatki:", 'yellow', true) . "\n";
+        foreach ($notes as $n) {
+            echo "  [" . c($n['created_at'], 'gray') . "] " . $n['note'] . "\n";
+        }
+    }
+
+    echo c("────────────────────────────────────────────────────────────────────────────", 'blue') . "\n";
+    echo "  " . c("task start {$id}", 'yellow') . " | " . c("task done {$id}", 'yellow') . " | " . c("task note {$id} \"...\"", 'yellow') . " | " . c("task subtask {$id} \"...\"", 'yellow') . "\n\n";
+}
+
+function deleteTask(PDO $db, ?string $id): void
+{
+    if (!$id) {
+        echo c(" ✗ Błąd: ", 'red', true) . "Podaj ID zadania.\n";
+        exit(1);
+    }
+    $id = strtoupper($id);
+    $stmt = $db->prepare("DELETE FROM tasks WHERE id = :id");
+    $stmt->execute(['id' => $id]);
+    echo "\n" . c(" ✓ Usunięto zadanie: ", 'green', true) . c($id, 'white', true) . "\n\n";
+}
+
+function assignTask(PDO $db, array $args): void
+{
+    // task assign <TASK_ID> <member> | task assign unassign <TASK_ID> [member]
+    if (empty($args[0])) {
+        echo c(" ✗ Błąd: ", 'red', true) . "Użycie: task assign <TASK_ID> <member> | task assign unassign <TASK_ID> [member]\n";
+        exit(1);
+    }
+
+    if ($args[0] === 'unassign') {
+        $id = strtoupper($args[1] ?? '');
+        if (empty($id)) {
+            echo c(" ✗ Błąd: ", 'red', true) . "Użycie: task assign unassign <TASK_ID> [member]\n";
+            exit(1);
+        }
+        $stmt = $db->prepare("SELECT t.id FROM tasks t WHERE t.id = :id");
+        $stmt->execute(['id' => $id]);
+        if (!$stmt->fetch()) {
+            echo c(" ✗ Błąd: ", 'red', true) . "Nie znaleziono zadania {$id}.\n";
+            exit(1);
+        }
+        if (!empty($args[2])) {
+            $memberStmt = $db->prepare("SELECT a.member_id FROM task_assignees a
+                JOIN team_members m ON m.id = a.member_id
+                WHERE a.task_id = :id AND m.name = :name");
+            $memberStmt->execute(['id' => $id, 'name' => $args[2]]);
+            $member = $memberStmt->fetch();
+            if (!$member) {
+                echo c(" ✗ Błąd: ", 'red', true) . "Członek '{$args[2]}' nie jest przydzielony do {$id}.\n";
+                exit(1);
+            }
+            $db->prepare("DELETE FROM task_assignees WHERE task_id = :id AND member_id = :mid")->execute(['id' => $id, 'mid' => $member['member_id']]);
+            echo "\n" . c(" ✓ Usunięto przydział: ", 'green', true) . c($id, 'gold', true) . " / " . c($args[2], 'white', true) . "\n\n";
+        } else {
+            $db->prepare("DELETE FROM task_assignees WHERE task_id = :id")->execute(['id' => $id]);
+            echo "\n" . c(" ✓ Usunięto wszystkie przydziały dla: ", 'green', true) . c($id, 'gold', true) . "\n\n";
+        }
+        return;
+    }
+
+    // task assign <ID> <member>
+    $id = strtoupper($args[0]);
+    $memberName = $args[1] ?? '';
+    if (empty($memberName)) {
+        echo c(" ✗ Błąd: ", 'red', true) . "Użycie: task assign <TASK_ID> <member>\n";
+        exit(1);
+    }
+    $stmt = $db->prepare("SELECT t.* FROM tasks t WHERE t.id = :id");
+    $stmt->execute(['id' => $id]);
+    $task = $stmt->fetch();
+    if (!$task) {
+        echo c(" ✗ Błąd: ", 'red', true) . "Nie znaleziono zadania {$id}.\n";
+        exit(1);
+    }
+
+    $memberStmt = $db->prepare("SELECT id FROM team_members WHERE project_slug = :slug AND name = :name");
+    $memberStmt->execute(['slug' => $task['project'], 'name' => $memberName]);
+    $member = $memberStmt->fetch();
+
+    if (!$member) {
+        // Auto-dodaj członka do projektu, jeśli nie istnieje
+        $ins = $db->prepare("INSERT INTO team_members (project_slug, name, role) VALUES (:slug, :name, 'member')");
+        $ins->execute(['slug' => $task['project'], 'name' => $memberName]);
+        $member = ['id' => (int)$db->lastInsertId()];
+        echo c("   + Dodano " . c($memberName, 'cyan') . " do zespołu projektu " . strtoupper($task['project']) . ".\n", 'gray');
+    }
+
+    $db->prepare("INSERT OR IGNORE INTO task_assignees (task_id, member_id) VALUES (:id, :mid)")
+        ->execute(['id' => $id, 'mid' => $member['id']]);
+    $db->prepare("UPDATE tasks SET updated_at = CURRENT_TIMESTAMP WHERE id = :id")->execute(['id' => $id]);
+
+    echo "\n" . c(" ✓ Przydzielono ", 'green', true) . c($id, 'gold', true) . " → " . c($memberName, 'white', true) . "\n\n";
+}
+
+function manageMembers(PDO $db, array $args): void
+{
+    $action = $args[0] ?? 'list';
+
+    switch ($action) {
+        case 'add':
+            if (empty($args[1]) || empty($args[2])) {
+                echo c(" ✗ Błąd: ", 'red', true) . "Użycie: task member add <project> <name> [--role=lead]\n";
+                exit(1);
+            }
+            $slug = strtolower($args[1]);
+            $name = $args[2];
+            $role = 'member';
+            foreach (array_slice($args, 3) as $a) {
+                if (str_starts_with($a, '--role=')) $role = explode('=', $a, 2)[1];
+            }
+            $stmt = $db->prepare("INSERT OR IGNORE INTO team_members (project_slug, name, role) VALUES (:slug, :name, :role)");
+            $stmt->execute(['slug' => $slug, 'name' => $name, 'role' => $role]);
+            echo "\n" . c(" ✓ Dodano członka: ", 'green', true) . c($name, 'white', true) . " (" . c($role, 'cyan') . ") do " . strtoupper($slug) . "\n\n";
+            break;
+
+        case 'remove':
+        case 'rm':
+            if (empty($args[1]) || empty($args[2])) {
+                echo c(" ✗ Błąd: ", 'red', true) . "Użycie: task member remove <project> <name>\n";
+                exit(1);
+            }
+            $slug = strtolower($args[1]);
+            $memberStmt = $db->prepare("SELECT id FROM team_members WHERE project_slug = :slug AND name = :name");
+            $memberStmt->execute(['slug' => $slug, 'name' => $args[2]]);
+            $member = $memberStmt->fetch();
+            if (!$member) {
+                echo c(" ✗ Błąd: ", 'red', true) . "Członek '{$args[2]}' nie istnieje w " . strtoupper($slug) . ".\n";
+                exit(1);
+            }
+            $db->prepare("DELETE FROM task_assignees WHERE member_id = :mid")->execute(['mid' => $member['id']]);
+            $db->prepare("DELETE FROM team_members WHERE id = :mid")->execute(['mid' => $member['id']]);
+            echo "\n" . c(" ✓ Usunięto członka: ", 'green', true) . c($args[2], 'white', true) . " z " . strtoupper($slug) . "\n\n";
+            break;
+
+        case 'list':
+        case 'ls':
+        default:
+            $slug = isset($args[1]) ? strtolower($args[1]) : null;
+            $sql = "SELECT m.project_slug, m.name, m.role,
+                (SELECT COUNT(*) FROM task_assignees a WHERE a.member_id = m.id) AS task_count
+                FROM team_members m";
+            $params = [];
+            if ($slug) {
+                $sql .= " WHERE m.project_slug = :slug";
+                $params['slug'] = $slug;
+            }
+            $sql .= " ORDER BY m.project_slug, m.name";
+            $stmt = $db->prepare($sql);
+            $stmt->execute($params);
+            $members = $stmt->fetchAll();
+
+            echo "\n" . c(" 𝕳 CZŁONKOWIE ZESPOŁÓW ", 'gold', true) . ($slug ? c(" [" . strtoupper($slug) . "]", 'white', true) : '') . "\n";
+            echo c("────────────────────────────────────────────────────────────────────────────────", 'blue') . "\n";
+            if (empty($members)) {
+                echo c("   (Brak członków. Dodaj: task member add <project> <name>)\n", 'gray');
+            } else {
+                printf(" %-12s %-20s %-10s %s\n", "PROJEKT", "CZŁONEK", "ROLA", "ZADANIA");
+                echo c("────────────────────────────────────────────────────────────────────────────────", 'gray') . "\n";
+                foreach ($members as $m) {
+                    printf(
+                        " %-12s %-20s %-10s %d\n",
+                        strtoupper($m['project_slug']),
+                        c($m['name'], 'white', true),
+                        $m['role'],
+                        $m['task_count']
+                    );
+                }
+            }
+            echo c("────────────────────────────────────────────────────────────────────────────────", 'blue') . "\n\n";
+            break;
+    }
+}
+
+function manageProjects(PDO $db, array $args): void
+{
+    ensureProjects($db);
+    $action = $args[0] ?? 'list';
+
+    switch ($action) {
+        case 'list':
+        case 'ls':
+        case '--list':
+            renderProjectList($db);
+            break;
+
+        case 'add':
+        case 'new':
+        case 'create':
+            if (empty($args[1])) {
+                echo c(" ✗ Błąd: ", 'red', true) . "Użycie: task project add <slug> [--name=\"...\"] [--prefix=INF] [--color=gray] [--desc=\"...\"]\n";
+                exit(1);
+            }
+            $slug = strtolower($args[1]);
+            $name = $slug;
+            $prefix = strtoupper($slug) === 'INFRA' ? 'INF' : strtoupper(substr($slug, 0, 3));
+            $color = 'gray';
+            $desc = '';
+            foreach (array_slice($args, 2) as $a) {
+                if (str_starts_with($a, '--name=')) $name = explode('=', $a, 2)[1];
+                if (str_starts_with($a, '--prefix=')) $prefix = strtoupper(explode('=', $a, 2)[1]);
+                if (str_starts_with($a, '--color=')) $color = strtolower(explode('=', $a, 2)[1]);
+                if (str_starts_with($a, '--desc=')) $desc = explode('=', $a, 2)[1];
+            }
+            $stmt = $db->prepare("INSERT OR REPLACE INTO projects (slug, name, prefix, color, description, is_active) VALUES (:slug, :name, :prefix, :color, :desc, 1)");
+            $stmt->execute(['slug' => $slug, 'name' => $name, 'prefix' => $prefix, 'color' => $color, 'desc' => $desc]);
+            echo "\n" . c(" ✓ Projekt ", 'green', true) . c(strtoupper($slug), 'gold', true) . " dodany (prefix: {$prefix}, kolor: {$color})\n\n";
+            break;
+
+        case 'rename':
+            if (empty($args[1]) || empty($args[2])) {
+                echo c(" ✗ Błąd: ", 'red', true) . "Użycie: task project rename <slug> <nowa-nazwa>\n";
+                exit(1);
+            }
+            $stmt = $db->prepare("UPDATE projects SET name = :name WHERE slug = :slug");
+            $stmt->execute(['name' => $args[2], 'slug' => strtolower($args[1])]);
+            echo "\n" . c(" ✓ Zmieniono nazwę projektu na: ", 'green', true) . c($args[2], 'gold', true) . "\n\n";
+            break;
+
+        case 'remove':
+        case 'rm':
+        case 'delete':
+            if (empty($args[1])) {
+                echo c(" ✗ Błąd: ", 'red', true) . "Użycie: task project remove <slug>\n";
+                exit(1);
+            }
+            $slug = strtolower($args[1]);
+            $taskCount = $db->prepare("SELECT COUNT(*) FROM tasks WHERE project = :slug");
+            $taskCount->execute(['slug' => $slug]);
+            if ((int)$taskCount->fetchColumn() > 0) {
+                echo c(" ✗ Błąd: ", 'red', true) . "Projekt " . strtoupper($slug) . " ma jeszcze zadania — usuń je najpierw lub zarchiwizuj projekt.\n";
+                exit(1);
+            }
+            $stmt = $db->prepare("DELETE FROM projects WHERE slug = :slug");
+            $stmt->execute(['slug' => $slug]);
+            echo "\n" . c(" ✓ Usunięto projekt: ", 'green', true) . c(strtoupper($slug), 'gold', true) . "\n\n";
+            break;
+
+        case 'archive':
+        case 'deactivate':
+            if (empty($args[1])) {
+                echo c(" ✗ Błąd: ", 'red', true) . "Użycie: task project archive <slug>\n";
+                exit(1);
+            }
+            $stmt = $db->prepare("UPDATE projects SET is_active = 0 WHERE slug = :slug");
+            $stmt->execute(['slug' => strtolower($args[1])]);
+            echo "\n" . c(" ✓ Zarchiwizowano projekt: ", 'green', true) . c(strtoupper($args[1]), 'gold', true) . "\n\n";
+            break;
+
+        default:
+            echo c(" ✗ Nieznana akcja: ", 'red', true) . $action . "\n";
+            echo "   Dostępne: list, add <slug>, rename <slug> <name>, remove <slug>, archive <slug>\n";
+            break;
+    }
+}
+
+function renderProjectList(PDO $db): void
+{
+    $stmt = $db->query("SELECT p.slug, p.name, p.prefix, p.color, p.is_active, p.description,
+        (SELECT COUNT(*) FROM tasks t WHERE t.project = p.slug) AS task_count,
+        (SELECT COUNT(*) FROM tasks t WHERE t.project = p.slug AND t.status = 'DONE') AS done_count
+        FROM projects p ORDER BY p.slug");
+    $projects = $stmt->fetchAll();
+
+    echo "\n" . c(" 𝕳 PROJEKTY EKOSYSTEMU ", 'gold', true) . "\n";
+    echo c("────────────────────────────────────────────────────────────────────────────────", 'blue') . "\n";
+    printf(" %-10s %-8s %-12s %-8s %s\n", "SLUG", "PREFIX", "ZADANIA", "POSTĘP", "NAZWA");
+    echo c("────────────────────────────────────────────────────────────────────────────────", 'gray') . "\n";
+
+    foreach ($projects as $p) {
+        $active = $p['is_active'] ? '' : c(" [ARCH]", 'red', true);
+        $progress = $p['task_count'] > 0 ? round(($p['done_count'] / $p['task_count']) * 100) . '%' : '-';
+        printf(
+            " %-10s %-8s %-6s/%-5s %-8s %s%s\n",
+            c($p['slug'], 'white', true),
+            c($p['prefix'], 'cyan'),
+            $p['done_count'],
+            $p['task_count'],
+            $progress,
+            $p['name'],
+            $active
+        );
+    }
+    echo c("────────────────────────────────────────────────────────────────────────────────", 'blue') . "\n";
+    echo "  " . c("task project add <slug> [--prefix=INF] [--color=gray]", 'yellow') . " | " . c("task project rename <slug> <nazwa>", 'yellow') . "\n\n";
+}
+
+function renderStats(PDO $db): void
+{
+    $total = $db->query("SELECT COUNT(*) FROM tasks")->fetchColumn();
+    $done = $db->query("SELECT COUNT(*) FROM tasks WHERE status = 'DONE'")->fetchColumn();
+    $inProgress = $db->query("SELECT COUNT(*) FROM tasks WHERE status IN ('IN_PROGRESS', 'REVIEW')")->fetchColumn();
+    $todo = $db->query("SELECT COUNT(*) FROM tasks WHERE status = 'TODO'")->fetchColumn();
+    $blocked = $db->query("SELECT COUNT(*) FROM tasks WHERE status = 'BLOCKED'")->fetchColumn();
+
+    $percent = $total > 0 ? round(($done / $total) * 100, 1) : 0;
+
+    echo "\n" . c(" 𝕳 STATYSTYKI ZADAŃ EKOSYSTEMU ", 'gold', true) . "\n";
+    echo c("────────────────────────────────────────────────────────", 'blue') . "\n";
+    echo "  Wszystkich zadań:  " . c((string)$total, 'white', true) . "\n";
+    echo "  ✅ Ukończone:      " . c((string)$done, 'green', true) . " ({$percent}%)\n";
+    echo "  ⚡ W toku:         " . c((string)$inProgress, 'gold', true) . "\n";
+    echo "  📋 Do zrobienia:   " . c((string)$todo, 'cyan', true) . "\n";
+    echo "  ⛔ Zablokowane:    " . c((string)$blocked, 'red', true) . "\n";
+    echo c("────────────────────────────────────────────────────────", 'blue') . "\n\n";
+}
+
+function exportTasksToMarkdown(PDO $db, array $args): void
+{
+    $project = detectCurrentProject();
+    $stmt = $db->prepare("SELECT * FROM tasks WHERE project = :p ORDER BY CASE status WHEN 'IN_PROGRESS' THEN 1 WHEN 'TODO' THEN 2 ELSE 3 END");
+    $stmt->execute(['p' => $project]);
+    $tasks = $stmt->fetchAll();
+
+    $output = "# " . strtoupper($project) . " - Lista Zadań (TODO)\n\n";
+    $output .= "## ⚡ W Toku & Do Zrobienia\n\n";
+
+    foreach ($tasks as $t) {
+        if ($t['status'] !== 'DONE') {
+            $p = $t['priority'] === 'HIGH' || $t['priority'] === 'CRITICAL' ? " 🔥" : "";
+            $output .= "- [ ] **[{$t['id']}] {$t['title']}**{$p}\n";
+            if ($t['description']) {
+                $output .= "  - {$t['description']}\n";
+            }
+        }
+    }
+
+    $output .= "\n## ✅ Ukończone\n\n";
+    foreach ($tasks as $t) {
+        if ($t['status'] === 'DONE') {
+            $output .= "- [x] **[{$t['id']}] {$t['title']}**\n";
+        }
+    }
+
+    $output .= "\n_Wygenerowano automatycznie przez Hubsys Task CLI: " . date('Y-m-d H:i') . "_\n";
+
+    $file = getcwd() . '/ROADMAP.md';
+    file_put_contents($file, $output);
+    echo "\n" . c(" ✓ Wyeksportowano zadania do pliku: ", 'green', true) . c($file, 'gold', true) . "\n\n";
+}
+
+function seedInitialTasks(PDO $db): void
+{
+    $seeds = [
+        ['HUB-1', 'hubsys', 'Implementacja Systemu Podatkowego (CIT) - automatyzacja przelewów M0', 'HIGH', 'TODO', 'cit,finance,tax'],
+        ['HUB-2', 'hubsys', 'Rozbudowa VDS (CEPiK) o generowanie dokumentów i dowodów rejestracyjnych', 'HIGH', 'TODO', 'vds,cepik,pdf'],
+        ['HUB-3', 'hubsys', 'Optymalizacja i unifikacja modułu Docs', 'MEDIUM', 'TODO', 'docs,refactor'],
+        ['HUB-4', 'hubsys', 'E2EE Support: Migracja na Matrix Rust SDK dla Flow Mobile', 'MEDIUM', 'TODO', 'flow,matrix,e2ee'],
+        ['HUB-5', 'hubsys', 'Weryfikacja formatu 24-cyfrowych kont HRB w całym ekosystemie', 'CRITICAL', 'DONE', 'hrb,banking,standards'],
+        ['POR-1', 'portal', 'Integracja nowego formularza wniosków paszportowych WDO', 'MEDIUM', 'TODO', 'usc,wdo'],
+        ['NEX-1', 'nexa', 'Automatyzacja księgowania szybkich przelewów ELX 24/7', 'HIGH', 'TODO', 'elx,banking'],
+        ['OFF-1', 'offerino', 'Odznaka Zaufanego Sprzedawcy WDO na kartach ogłoszeń', 'MEDIUM', 'TODO', 'wdo,escrow'],
+        ['STR-1', 'stream', 'Wdrożenie panelu Live Sync 0ms i motywów ekosystemu', 'HIGH', 'DONE', 'obs,twitch,sync']
+    ];
+
+    $stmt = $db->prepare("INSERT OR REPLACE INTO tasks (id, project, title, priority, status, tags, description) VALUES (?, ?, ?, ?, ?, ?, ?)");
+    foreach ($seeds as $s) {
+        $stmt->execute([$s[0], $s[1], $s[2], $s[3], $s[4], $s[5], '']);
+    }
+
+    echo "\n" . c(" ✓ Zasilano bazę początkowymi zadaniami z ekosystemu!", 'green', true) . "\n\n";
+}
+
+function renderHelp(): void
+{
+    echo "\n" . c(" 𝕳 HUBSYS TASK MANAGER • PODRĘCZNIK KOMEND ", 'gold', true) . "\n";
+    echo c("────────────────────────────────────────────────────────────────────────────", 'blue') . "\n";
+    echo "  • " . c("task", 'yellow') . " lub " . c("task board", 'yellow') . "      - Wyświetla kolorowy Kanban Board w terminalu\n";
+    echo "  • " . c("task list", 'yellow') . "              - Wyświetla listę zadań w tabeli\n";
+    echo "  • " . c("task add \"Tytuł\"", 'yellow') . "        - Dodaje nowe zadanie (np. --high, --tag=wdo)\n";
+    echo "  • " . c("task start <ID>", 'yellow') . "         - Rozpoczyna zadanie (status: W TOKU)\n";
+    echo "  • " . c("task done <ID>", 'yellow') . "          - Oznacza zadanie jako ukończone\n";
+    echo "  • " . c("task block <ID> \"powód\"", 'yellow') . " - Oznacza zadanie jako zablokowane\n";
+    echo "  • " . c("task show <ID>", 'yellow') . "          - Pokazuje szczegóły zadania i historię notatek\n";
+    echo "  • " . c("task note <ID> \"tekst\"", 'yellow') . "  - Dodaje notatkę do zadania\n";
+    echo "  • " . c("task export", 'yellow') . "            - Generuje ROADMAP.md w bieżącym katalogu\n";
+    echo "  • " . c("task stats", 'yellow') . "             - Wyświetla podsumowanie i % postępu\n";
+    echo "  • " . c("task projects", 'yellow') . "          - Lista projektów i ich postęp\n";
+    echo "  • " . c("task project add <slug>", 'yellow') . " - Dodaje projekt [--prefix=INF] [--color=gray]\n";
+    echo "  • " . c("task assign <ID> <member>", 'yellow') . "- Przydziela zadanie członkowi zespołu\n";
+    echo "  • " . c("task member add <proj> <name>", 'yellow') . " - Dodaje członka zespołu [--role=lead]\n";
+    echo "  • " . c("task member list [proj]", 'yellow') . " - Lista członków zespołów\n";
+    echo "  • " . c("task context", 'yellow') . "            - Snapshot zadań dla agentów (IN_PROGRESS/BLOCKED/today)\n";
+    echo "  • " . c("task audit", 'yellow') . "             - Audit log (kto/co/kiedy) [--agent=...] [--limit=N]\n";
+    echo "  • " . c("task key create <agent>", 'yellow') . " - Generuje API key dla agenta (Bearer)\n";
+    echo "  • " . c("task key list", 'yellow') . "          - Lista aktywnych kluczy API\n";
+    echo "  • " . c("task key revoke <agent>", 'yellow') . " - Unieważnia klucz agenta\n";
+    echo "  • " . c("task api --port=8091", 'yellow') . "   - Uruchamia HTTP REST API z auth (audytowalny)\n\n";
+}
+
+// ─────────────────────────────────────────────────────────────
+// API Keys, Audit, Context, API Server
+// ─────────────────────────────────────────────────────────────
+
+function manageKeys(PDO $db, array $args): void
+{
+    $sub = $args[0] ?? null;
+    if ($sub === 'create') {
+        $agent = $args[1] ?? null;
+        if (! $agent) {
+            fwrite(STDERR, "Użycie: task key create <agent_name>\n");
+            exit(1);
+        }
+        $exists = $db->prepare("SELECT id, revoked_at FROM api_keys WHERE agent_name = ?");
+        $exists->execute([$agent]);
+        $row = $exists->fetch();
+        if ($row && ! $row['revoked_at']) {
+            fwrite(STDERR, "✗ Agent '$agent' ma już aktywny klucz. Zrevokuj go najpierw: task key revoke $agent\n");
+            exit(1);
+        }
+        // Generuj htk_xxx (32 hex)
+        $secret = bin2hex(random_bytes(16));
+        $plain = "htk_{$secret}";
+        $hash = hash('sha256', $plain);
+        $prefix = substr($plain, 0, 8);
+        $db->prepare("INSERT INTO api_keys (agent_name, key_hash, key_prefix) VALUES (?, ?, ?)")
+            ->execute([$agent, $hash, $prefix]);
+        echo "\n" . c(" ✓ Klucz API dla agenta ", 'green', true) . c($agent, 'yellow', true) . c(" wygenerowany", 'green', true) . "\n\n";
+        echo "  " . c("Bearer token", 'gray') . ":\n";
+        echo "  " . c($plain, 'white', true) . "\n\n";
+        echo "  " . c("ZAWIERA 16 ZNAKÓW SEKRET — nie da się odzyskać później!", 'red', true) . "\n";
+        echo "  Użycie: Authorization: Bearer {$plain}\n";
+        echo "  Polecenie CLI: " . c("export TASKS_API_KEY={$plain}", 'cyan') . "\n\n";
+    } elseif ($sub === 'list') {
+        $rows = $db->query("SELECT agent_name, key_prefix, created_at, last_used_at, revoked_at FROM api_keys ORDER BY created_at DESC")->fetchAll();
+        echo "\n" . c(" 𝕳 KLUCZE API ", 'gold', true) . "\n";
+        echo c("────────────────────────────────────────────────────────────────────────────────", 'blue') . "\n";
+        if (empty($rows)) {
+            echo "  (brak kluczy)\n";
+        }
+        foreach ($rows as $r) {
+            $status = $r['revoked_at'] ? c("REVOKED " . $r['revoked_at'], 'red') : c("✓ active", 'green');
+            printf("  %-20s %s  created=%s  last=%s\n",
+                c($r['agent_name'], 'white', true), $status,
+                $r['created_at'], $r['last_used_at'] ?? '-');
+        }
+        echo "\n";
+    } elseif ($sub === 'revoke') {
+        $agent = $args[1] ?? null;
+        if (! $agent) {
+            fwrite(STDERR, "Użycie: task key revoke <agent_name>\n");
+            exit(1);
+        }
+        $stmt = $db->prepare("UPDATE api_keys SET revoked_at = CURRENT_TIMESTAMP WHERE agent_name = ? AND revoked_at IS NULL");
+        $stmt->execute([$agent]);
+        if ($stmt->rowCount() > 0) {
+            echo c(" ✓ Klucz dla agenta '$agent' zrevokowany", 'green', true) . "\n";
+        } else {
+            echo c(" ✗ Brak aktywnego klucza dla '$agent'", 'red') . "\n";
+        }
+    } else {
+        fwrite(STDERR, "Użycie: task key <create|list|revoke> [args]\n");
+        exit(1);
+    }
+}
+
+function renderContext(PDO $db, array $args): void
+{
+    $agent = getenv('TASKS_AGENT_NAME') ?: 'cli:user';
+    $inProgress = $db->query("SELECT id, project, title, status, priority, updated_at FROM tasks WHERE status='IN_PROGRESS' ORDER BY priority, updated_at")->fetchAll();
+    $blocked = $db->query("SELECT id, project, title, status, priority, updated_at FROM tasks WHERE status='BLOCKED' ORDER BY priority, updated_at")->fetchAll();
+    $todayDone = $db->query("SELECT id, project, title FROM tasks WHERE status='DONE' AND date(completed_at)=date('now')")->fetchAll();
+    $stats = $db->query("SELECT COUNT(*) total, SUM(CASE WHEN status='DONE' THEN 1 ELSE 0 END) done, SUM(CASE WHEN status='TODO' THEN 1 ELSE 0 END) todo, SUM(CASE WHEN status='IN_PROGRESS' THEN 1 ELSE 0 END) wip, SUM(CASE WHEN status='BLOCKED' THEN 1 ELSE 0 END) blocked FROM tasks")->fetch();
+    $total = (int)($stats['total'] ?? 0);
+    $done = (int)($stats['done'] ?? 0);
+    $pct = $total ? round($done / $total * 100, 1) : 0;
+
+    echo "\n" . c(" 𝕳 TASK CONTEXT (dla agenta: ", 'gold', true) . c($agent, 'yellow', true) . c(")", 'gold', true) . "\n";
+    echo c("────────────────────────────────────────────────────────────────────────────────────────────────", 'blue') . "\n";
+    echo c("  Stats: ", 'gray') . "total=$total, done=$done ({$pct}%), todo=" . ($stats['todo'] ?? 0) . ", wip=" . ($stats['wip'] ?? 0) . ", blocked=" . ($stats['blocked'] ?? 0) . "\n\n";
+    if ($inProgress) {
+        echo c("  ⚡ IN PROGRESS (" . count($inProgress) . "):", 'gold', true) . "\n";
+        foreach (array_slice($inProgress, 0, 10) as $t) {
+            echo "    • " . c($t['id'], 'white', true) . " [" . strtoupper($t['project']) . "] " . $t['title'] . "\n";
+        }
+    } else {
+        echo c("  (Brak zadań in progress)\n", 'gray');
+    }
+    echo "\n";
+    if ($blocked) {
+        echo c("  ⛔ BLOCKED (" . count($blocked) . "):", 'red', true) . "\n";
+        foreach (array_slice($blocked, 0, 10) as $t) {
+            echo "    • " . c($t['id'], 'white', true) . " [" . strtoupper($t['project']) . "] " . $t['title'] . "\n";
+        }
+        echo "\n";
+    }
+    if ($todayDone) {
+        echo c("  ✅ DONE TODAY (" . count($todayDone) . "):", 'green', true) . "\n";
+        foreach (array_slice($todayDone, 0, 10) as $t) {
+            echo "    • " . c($t['id'], 'white', true) . " " . $t['title'] . "\n";
+        }
+    }
+    echo "\n";
+    if ($inProgress) {
+        echo c("  Hint: masz " . count($inProgress) . " zadań w toku. tasks_show <ID> żeby zobaczyć szczegóły.", 'yellow') . "\n";
+    } elseif ($stats['todo'] > 0) {
+        echo c("  Hint: brak w toku. tasks_list -> tasks_start <ID> żeby wziąć zadanie.", 'yellow') . "\n";
+    }
+    echo "\n";
+}
+
+function renderAudit(PDO $db, array $args): void
+{
+    $agent = null; $limit = 50;
+    foreach ($args as $a) {
+        if (str_starts_with($a, '--agent=')) $agent = explode('=', $a, 2)[1];
+        if (str_starts_with($a, '--limit=')) $limit = (int)explode('=', $a, 2)[1];
+    }
+    $sql = "SELECT * FROM audit_log";
+    $params = [];
+    if ($agent) {
+        $sql .= " WHERE agent_name = ?";
+        $params[] = $agent;
+    }
+    $sql .= " ORDER BY created_at DESC LIMIT $limit";
+    $rows = $db->prepare($sql);
+    $rows->execute($params);
+    $rows = $rows->fetchAll();
+    echo "\n" . c(" 𝕳 AUDIT LOG ", 'gold', true) . "(" . ($agent ? c("agent=" . $agent, 'yellow') : c("all agents", 'gray')) . ")\n";
+    echo c("────────────────────────────────────────────────────────────────────────────────────────────────", 'blue') . "\n";
+    printf(" %-19s %-15s %-15s %-10s %-15s %s\n", "TIMESTAMP", "AGENT", "ACTION", "TARGET", "STATUS", "PATH");
+    echo c("────────────────────────────────────────────────────────────────────────────────────────────────", 'gray') . "\n";
+    foreach ($rows as $r) {
+        printf(" %-19s %-15s %-15s %-10s %-15s %s\n",
+            $r['created_at'],
+            $r['agent_name'],
+            $r['action'],
+            $r['target_id'] ?? '-',
+            $r['status_code'] ?? '-',
+            $r['path'] ?? '-');
+    }
+    echo "\n";
+}
+
+function runApiServer(array $args): void
+{
+    $port = 8091;
+    $host = '127.0.0.1';
+    foreach ($args as $a) {
+        if (str_starts_with($a, '--port=')) $port = (int)explode('=', $a, 2)[1];
+        if (str_starts_with($a, '--host=')) $host = explode('=', $a, 2)[1];
+    }
+    // buildApiRouter() already saves the template to /tmp with DB_PATH substituted
+    $routerFile = buildApiRouter();
+    echo "\n" . c(" 𝕳 TASKS API SERVER (port $port, DB $dbPath)", 'gold', true) . "\n";
+    echo c(" Authorization: Bearer htk_xxx  (utwórz: task key create <agent>)", 'gray') . "\n";
+    echo c(" Endpoints: GET/POST/PATCH/DELETE /api/tasks, /api/notes, /api/projects, /api/members, /api/audit", 'gray') . "\n\n";
+    echo c(" Ctrl+C, aby zatrzymać\n", 'gray') . "\n";
+    // Router Skrypt jest uruchamiany przez PHP -S bez -t (katalog domyślny = cwd)
+    $cmd = sprintf('php -S %s:%d %s 2>&1',
+        escapeshellarg($host), $port,
+        escapeshellarg($routerFile));
+    passthru($cmd);
+    @unlink($routerFile);
+}
+
+function buildApiRouter(): string
+{
+    global $dbPath;
+    $template = '/home/lukasz/.local/share/tasks/api_router.php.template';
+    $code = file_get_contents($template);
+    if ($code === false) {
+        fwrite(STDERR, "Cannot read template: $template\n");
+        exit(1);
+    }
+    $code = str_replace('{{DB_PATH}}', $dbPath, $code);
+    $tmp = tempnam(sys_get_temp_dir(), 'tasks_api_');
+    file_put_contents($tmp, $code);
+    return $tmp;
+}

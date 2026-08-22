@@ -1,4 +1,5 @@
 import { Task, Project, PRIORITY_META, getColorClasses } from '../types';
+import { formatMemberName } from '../utils';
 
 // Inline markdown dla tytulow (bezpieczny: najpierw escape)
 export function renderInlineMd(text?: string): string {
@@ -95,12 +96,23 @@ export function TaskCard({ task, projects, onClick, onDragStart, onDragEnd, isDr
         </div>
       </div>
       {assignees.length > 0 && (
-        <div className="mt-2 pt-2 border-t border-slate-100 flex flex-wrap gap-1">
-          {assignees.map(a => (
-            <span key={a.id} className="badge bg-blue-50 text-blue-700 border border-blue-200">
-              👤 {a.name}{a.role !== 'member' ? ` (${a.role})` : ''}
-            </span>
-          ))}
+        <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between gap-1">
+          <span className="text-[10px] text-slate-400 font-medium">Przydział:</span>
+          <div className="flex items-center -space-x-1.5 ml-auto">
+            {assignees.map(a => {
+              const cleanName = formatMemberName(a.name);
+              const initials = cleanName.split(' ').map(p => p[0]).join('').slice(0, 2).toUpperCase() || '👤';
+              return (
+                <div
+                  key={a.id}
+                  className="w-6 h-6 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-bold text-[10px] flex items-center justify-center border-2 border-white shadow-sm ring-1 ring-slate-100 shrink-0"
+                  title={`${cleanName}${a.role !== 'member' ? ` (${a.role})` : ''}`}
+                >
+                  {initials}
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
     </div>

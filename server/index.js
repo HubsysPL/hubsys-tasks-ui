@@ -11,8 +11,11 @@ import { existsSync } from 'node:fs';
 
 import tasksRouter from './routes/tasks.js';
 import statsRouter from './routes/stats.js';
+import keysRouter from './routes/keys.js';
+import searchRouter from './routes/search.js';
 import db from './db.js';
 import authRouter, { sessionMiddleware, oauthEnabled } from './auth.js';
+import crypto from 'node:crypto';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 8080;
@@ -53,7 +56,8 @@ app.use('/api', apiLimiter);
 
 // Autoryzacja API w produkcji:
 // 1) OAuth sesja (login przez Hubsys) — jeśli skonfigurowany
-// 2) Fallback: Basic Auth z env (gdy OAuth nie skonfigurowany)
+// 2) Bearer API Key (htk_...)
+// 3) Fallback: Basic Auth z env (gdy OAuth nie skonfigurowany)
 if (isProd) {
   const useBasic = !!process.env.HUBSYS_TASKS_UI_PASSWORD;
   const USER = process.env.HUBSYS_TASKS_UI_USER || 'admin';
@@ -63,9 +67,23 @@ if (isProd) {
     // OAuth sesja zwalnia z autoryzacji
     if (req.session?.user) return next();
 
+    // Bearer token auth (htk_...)
+    const authHeader = req.headers.authorization || '';
+    if (authHeader.startsWith('Bearer htk_')) {
+      const token = authHeader.substring(7).trim();
+      const hash = crypto.createHash('sha256').update(token).digest('hex');
+      try {
+        const row = db.prepare('SELECT agent_name FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL').get(hash);
+        if (row) {
+          db.prepare("UPDATE api_keys SET last_used_at = datetime('now') WHERE key_hash = ?").run(hash);
+          req.agent = row.agent_name;
+          return next();
+        }
+      } catch (_) {}
+    }
+
     if (useBasic) {
-      const header = req.headers.authorization || '';
-      const [scheme, b64] = header.split(' ');
+      const [scheme, b64] = authHeader.split(' ');
       if (scheme === 'Basic' && b64) {
         const decoded = Buffer.from(b64, 'base64').toString('utf8');
         const [u, p] = decoded.split(':');
@@ -75,7 +93,7 @@ if (isProd) {
       return res.status(401).json({ error: 'auth_required' });
     }
 
-    // Brak OAuth i Basic Auth — w produkcji wymagamy jednego z nich
+    // Brak OAuth, Bearer token i Basic Auth
     res.status(401).json({ error: 'auth_required', message: oauthEnabled() ? 'Zaloguj się przez Hubsys' : 'Skonfiguruj HUBSYS_OAUTH_CLIENT_ID lub HUBSYS_TASKS_UI_PASSWORD' });
   });
 }
@@ -83,6 +101,9 @@ if (isProd) {
 // Routes
 app.use('/api/tasks', tasksRouter);
 app.use('/api/stats', statsRouter);
+app.use('/api/keys', keysRouter);
+app.use('/api/tokens', keysRouter);
+app.use('/api/search', searchRouter);
 app.get('/api/health', (_req, res) => res.json({ ok: true, ts: Date.now() }));
 
 // Projekty i członkowie — odsłaniane pod /api/projects i /api/members

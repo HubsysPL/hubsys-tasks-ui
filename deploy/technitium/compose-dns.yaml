@@ -1,0 +1,39 @@
+services:
+  dns-server:
+    container_name: dns-server
+    hostname: dns-server
+    image: 'docker.io/technitium/dns-server:latest'
+    ports:
+      - '5380:5380/tcp'
+      - '53443:53443/tcp'
+      - '53:53/udp'
+      - '53:53/tcp'
+      - '853:853/tcp'
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=coolify
+      - 'traefik.http.routers.blockpage-http.rule=HostRegexp(`{any:.*}`)'
+      - traefik.http.routers.blockpage-http.entrypoints=http
+      - traefik.http.routers.blockpage-http.priority=1
+      - traefik.http.routers.blockpage-http.service=blockpage-http
+      - traefik.http.services.blockpage-http.loadbalancer.server.port=80
+      - 'traefik.tcp.routers.blockpage-tcp.rule=HostSNI(`*`)'
+      - traefik.tcp.routers.blockpage-tcp.entrypoints=https
+      - traefik.tcp.routers.blockpage-tcp.priority=1
+      - traefik.tcp.routers.blockpage-tcp.service=blockpage-tcp
+      - traefik.tcp.services.blockpage-tcp.loadbalancer.server.port=443
+    environment:
+      - DNS_SERVER_DOMAIN=dns-server
+      - DNS_SERVER_WEB_SERVICE_HTTPS_PORT=53443
+      - DNS_SERVER_WEB_SERVICE_ENABLE_HTTPS=true
+      - DNS_SERVER_WEB_SERVICE_USE_SELF_SIGNED_CERT=true
+      - DNS_SERVER_LOG_FOLDER_PATH=/var/log/technitium/dns
+    volumes:
+      - 'config:/etc/dns'
+      - 'logs:/var/log/technitium/dns'
+    restart: unless-stopped
+    sysctls:
+      - 'net.ipv4.ip_local_port_range=1024 65535'
+volumes:
+  config: null
+  logs: null

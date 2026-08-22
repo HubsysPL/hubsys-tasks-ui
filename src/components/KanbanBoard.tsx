@@ -1,14 +1,15 @@
 import { useState } from 'react';
-import { Task, TaskStatus, STATUS_META, STATUS_ORDER } from '../types';
+import { Task, Project, TaskStatus, STATUS_META, STATUS_ORDER } from '../types';
 import { TaskCard } from './TaskCard';
 
 interface Props {
   tasks: Task[];
+  projects: Project[];
   onMove: (id: string, status: TaskStatus) => void;
   onOpen: (task: Task) => void;
 }
 
-export function KanbanBoard({ tasks, onMove, onOpen }: Props) {
+export function KanbanBoard({ tasks, projects, onMove, onOpen }: Props) {
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<TaskStatus | null>(null);
 
@@ -69,6 +70,7 @@ export function KanbanBoard({ tasks, onMove, onOpen }: Props) {
                 <TaskCard
                   key={task.id}
                   task={task}
+                  projects={projects}
                   onClick={() => onOpen(task)}
                   isDragging={dragId === task.id}
                   onDragStart={(e) => handleDragStart(e, task)}

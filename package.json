@@ -22,6 +22,8 @@
     "express-session": "^1.19.0",
     "helmet": "^7.1.0",
     "morgan": "^1.10.0",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
     "undici": "^8.10.0"
   },
   "devDependencies": {

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Project, ProjectStatus } from '../types';
+import { Project, ProjectStatus, getColorClasses } from '../types';
 
 interface Props {
   projects: Project[];
@@ -36,7 +36,7 @@ export function ProjectManager({ projects, onCreate, onUpdate, onDelete, onClose
     setForm({
       slug: '', name: '', prefix: '', color: 'blue', description: '',
       status: 'active', logo_url: '', repository_url: '', website: '',
-      contact_email: '', matrix_room_id: '', sort_order: 0, is_active: true,
+      contact_email: '', matrix_room_id: '', sort_order: 0, is_active: true, parent_slug: null,
     });
     setIsNew(true);
     setEditing(null);
@@ -96,6 +96,7 @@ export function ProjectManager({ projects, onCreate, onUpdate, onDelete, onClose
           contact_email: form.contact_email || '',
           matrix_room_id: form.matrix_room_id || '',
           sort_order: form.sort_order,
+          parent_slug: form.parent_slug || null,
         });
         closeForm();
       }
@@ -106,14 +107,13 @@ export function ProjectManager({ projects, onCreate, onUpdate, onDelete, onClose
     }
   }
 
+  const [filter, setFilter] = useState<'all' | 'active' | 'archived'>('active');
+
   async function remove(p: Project) {
-    if (!confirm(`Usunąć projekt "${p.slug}"?\n\nProjekty z zadaniami zostaną zdezaktywowane.`)) return;
+    if (!confirm(`Zarchiwizować projekt "${p.name}" (${p.slug})?\n\nProjekt i jego zadania zostaną ukryte w głównym widoku, ale zachowane w archiwum.`)) return;
     setSubmitting(true);
     try {
-      const result: any = await onDelete(p.slug);
-      if (result?.deactivated) {
-        alert(`Projekt dezaktywowany (${result.reason})`);
-      }
+      await onDelete(p.slug);
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -121,11 +121,48 @@ export function ProjectManager({ projects, onCreate, onUpdate, onDelete, onClose
     }
   }
 
+  async function restore(p: Project) {
+    setSubmitting(true);
+    try {
+      await onUpdate(p.slug, { status: 'active', is_active: true });
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  const activeProjects = projects.filter(p => p.is_active && p.status !== 'archived');
+  const archivedProjects = projects.filter(p => !p.is_active || p.status === 'archived');
+  const displayedProjects = filter === 'active' ? activeProjects : filter === 'archived' ? archivedProjects : projects;
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm" onClick={onClose}>
       <div className="card w-full max-w-5xl max-h-[90vh] overflow-hidden flex flex-col" onClick={e => e.stopPropagation()}>
-        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-          <h2 className="text-lg font-black">Zarządzanie projektami ({projects.length})</h2>
+        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between flex-wrap gap-2">
+          <div className="flex items-center gap-3">
+            <h2 className="text-lg font-black">Zarządzanie projektami</h2>
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg text-xs font-bold">
+              <button
+                onClick={() => setFilter('active')}
+                className={`px-2.5 py-1 rounded transition-all ${filter === 'active' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+              >
+                Aktywne ({activeProjects.length})
+              </button>
+              <button
+                onClick={() => setFilter('archived')}
+                className={`px-2.5 py-1 rounded transition-all ${filter === 'archived' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+              >
+                Archiwum ({archivedProjects.length})
+              </button>
+              <button
+                onClick={() => setFilter('all')}
+                className={`px-2.5 py-1 rounded transition-all ${filter === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+              >
+                Wszystkie ({projects.length})
+              </button>
+            </div>
+          </div>
           <div className="flex items-center gap-2">
             {!isNew && !editing && (
               <button onClick={startCreate} className="btn-primary">+ Nowy projekt</button>
@@ -199,6 +236,21 @@ export function ProjectManager({ projects, onCreate, onUpdate, onDelete, onClose
                 <label className="label">Matrix Room ID (np. !VHbpbxPKBsAyBEkqHD:flow.hubsys.pl)</label>
                 <input type="text" value={form.matrix_room_id || ''} onChange={e => setForm(f => ({ ...f, matrix_room_id: e.target.value }))} className="input font-mono" />
               </div>
+              <div className="col-span-2">
+                <label className="label">Projekt nadrzędny (pod-projekt)</label>
+                <select
+                  value={form.parent_slug || ''}
+                  onChange={e => setForm(f => ({ ...f, parent_slug: e.target.value || null }))}
+                  className="input"
+                >
+                  <option value="">— Brak (projekt najwyższego poziomu) —</option>
+                  {projects.filter(p => p.slug !== form.slug).map(p => (
+                    <option key={p.slug} value={p.slug}>
+                      {p.prefix} · {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <div className="col-span-2 flex items-center gap-3">
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input type="checkbox" checked={form.is_active !== false} onChange={e => setForm(f => ({ ...f, is_active: e.target.checked }))} className="w-4 h-4" />
@@ -229,39 +281,72 @@ export function ProjectManager({ projects, onCreate, onUpdate, onDelete, onClose
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {projects.map(p => {
-                  const pct = p.task_count > 0 ? Math.round((p.done_count / p.task_count) * 100) : 0;
-                  return (
-                    <tr key={p.slug} className={!p.is_active ? 'opacity-50' : ''}>
-                      <td className="py-2 font-mono">{p.slug}</td>
-                      <td className="py-2">
-                        <div className="flex items-center gap-2">
-                          <span className={`w-2 h-2 rounded-full bg-${p.color || 'slate'}-500`} />
-                          <span className="font-bold">{p.name}</span>
-                        </div>
-                        {p.description && <div className="text-xs text-slate-500">{p.description}</div>}
-                      </td>
-                      <td className="py-2">
-                        <span className={`badge ${p.status === 'active' ? 'bg-emerald-100 text-emerald-700' : p.status === 'planning' ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-700'}`}>
-                          {p.status || 'active'}
-                        </span>
-                      </td>
-                      <td className="py-2 text-right">{p.task_count}</td>
-                      <td className="py-2 text-right">
-                        <div className="inline-flex items-center gap-2">
-                          <div className="w-16 h-1.5 rounded-full bg-slate-200 overflow-hidden">
-                            <div className="h-full bg-emerald-500" style={{ width: `${pct}%` }} />
+                {displayedProjects.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-8 text-center text-slate-400">
+                      Brak projektów w tej kategorii
+                    </td>
+                  </tr>
+                ) : (
+                  displayedProjects.map(p => {
+                    const pct = p.task_count > 0 ? Math.round((p.done_count / p.task_count) * 100) : 0;
+                    const isArchived = !p.is_active || p.status === 'archived';
+
+                    return (
+                      <tr key={p.slug} className={isArchived ? 'opacity-60 bg-slate-50/50' : ''}>
+                        <td className="py-2.5 font-mono">{p.slug}</td>
+                        <td className="py-2.5">
+                          <div className="flex items-center gap-2">
+                            <span className={`w-2 h-2 rounded-full ${getColorClasses(p.color).dot}`} />
+                            <span className="font-bold">{p.name}</span>
                           </div>
-                          <span className="text-xs font-mono w-10">{pct}%</span>
-                        </div>
-                      </td>
-                      <td className="py-2 text-right">
-                        <button onClick={() => startEdit(p)} className="text-blue-600 hover:text-blue-800 text-xs font-bold mr-2">Edytuj</button>
-                        <button onClick={() => remove(p)} disabled={submitting} className="text-rose-600 hover:text-rose-800 text-xs font-bold">Usuń</button>
-                      </td>
-                    </tr>
-                  );
-                })}
+                          {p.description && <div className="text-xs text-slate-500">{p.description}</div>}
+                        </td>
+                        <td className="py-2.5">
+                          <span className={`badge ${
+                            isArchived ? 'bg-slate-100 text-slate-600' :
+                            p.status === 'active' ? 'bg-emerald-100 text-emerald-700' :
+                            p.status === 'planning' ? 'bg-amber-100 text-amber-700' :
+                            'bg-slate-100 text-slate-700'
+                          }`}>
+                            {isArchived ? 'Zarchiwizowany' : (p.status || 'active')}
+                          </span>
+                        </td>
+                        <td className="py-2.5 text-right font-medium">{p.task_count}</td>
+                        <td className="py-2.5 text-right">
+                          <div className="inline-flex items-center gap-2">
+                            <div className="w-16 h-1.5 rounded-full bg-slate-200 overflow-hidden">
+                              <div className="h-full bg-emerald-500" style={{ width: `${pct}%` }} />
+                            </div>
+                            <span className="text-xs font-mono w-10">{pct}%</span>
+                          </div>
+                        </td>
+                        <td className="py-2.5 text-right">
+                          <button onClick={() => startEdit(p)} className="text-blue-600 hover:text-blue-800 text-xs font-bold mr-3">Edytuj</button>
+                          {isArchived ? (
+                            <button
+                              onClick={() => restore(p)}
+                              disabled={submitting}
+                              className="text-emerald-600 hover:text-emerald-800 text-xs font-bold"
+                              title="Przywróć projekt z archiwum"
+                            >
+                              Przywróć
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() => remove(p)}
+                              disabled={submitting}
+                              className="text-rose-600 hover:text-rose-800 text-xs font-bold"
+                              title="Przenieś do archiwum"
+                            >
+                              Archiwizuj
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
           </div>

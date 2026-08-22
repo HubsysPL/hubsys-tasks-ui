@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import { renderInlineMd } from './TaskCard';
 import { Task, Project, TeamMember, getColorClasses, STATUS_META, PRIORITY_META, TaskStatus, TaskPriority } from '../types';
 import { api } from '../api';
+import { formatMemberName } from '../utils';
 
 interface Props {
   isOpen: boolean;
@@ -397,6 +398,7 @@ export function GlobalSearch({ isOpen, onClose, tasks, projects, members, onSele
                     {filtered.members.map(m => {
                       const itemIdx = flatItems.findIndex(x => x.type === 'member' && x.data.id === m.id);
                       const isSelected = selectedIndex === itemIdx;
+                      const cleanName = formatMemberName(m.name);
 
                       return (
                         <div
@@ -412,10 +414,10 @@ export function GlobalSearch({ isOpen, onClose, tasks, projects, members, onSele
                         >
                           <div className="flex items-center gap-2 min-w-0">
                             <div className="w-7 h-7 rounded-full bg-gradient-to-br from-blue-600 to-indigo-600 text-white text-xs font-black flex items-center justify-center shrink-0">
-                              {m.name.charAt(0).toUpperCase()}
+                              {(cleanName.charAt(0) || '?').toUpperCase()}
                             </div>
                             <div className="min-w-0">
-                              <div className="font-bold text-xs truncate">{m.name}</div>
+                              <div className="font-bold text-xs truncate">{cleanName}</div>
                               <div className="text-[10px] text-slate-400 truncate">
                                 {m.project_slug} • {m.role}
                               </div>

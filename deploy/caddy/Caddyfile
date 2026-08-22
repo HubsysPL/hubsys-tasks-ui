@@ -1,0 +1,25 @@
+# Hubsys Tasks — Caddy reverse proxy + static UI
+# tasks.hub.lan:
+#   - /api/*    → 127.0.0.1:8091 (tasks-api systemd service, PG backend)
+#   - inne     → /opt/hubsys-tasks/tasks-ui/dist (Vite build)
+
+tasks.hub.lan {
+    tls internal
+    encode zstd gzip
+
+    route {
+        # /api first — before any SPA rewrite
+        reverse_proxy /api/* 127.0.0.1:8091
+        reverse_proxy /api 127.0.0.1:8091
+
+        # Static UI (React/Vite build) z SPA fallback
+        root * /opt/hubsys-tasks/tasks-ui/dist
+        try_files {path} /index.html
+        file_server
+    }
+}
+
+:80 {
+    root * /usr/share/caddy
+    file_server
+}

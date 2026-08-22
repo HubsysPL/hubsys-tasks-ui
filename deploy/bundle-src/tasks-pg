@@ -1,0 +1,49 @@
+#!/usr/bin/env php
+<?php
+/**
+ * Hubsys Tasks CLI wrapper — ustawia env vars dla PostgreSQL jeśli brak
+ * (workaround dla PHP buildów z clearenv).
+ *
+ * Użycie:
+ *   tasks-pg <TASKS_DB_PG_DSN> [TASKS_DB_PG_USER] [TASKS_DB_PG_PASSWORD] [tasks args...]
+ *
+ * Przykład:
+ *   tasks-pg "pgsql:host=192.168.100.50;port=5432;dbname/postgres" postgres mypass list
+ *
+ * Jeśli podane tylko DSN, używa 'postgres' jako user i puste hasło.
+ */
+
+// Argument 1 = DSN (wymagany)
+// Argument 2 = user (opcja)
+// Argument 3 = password (opcja)
+
+$envKeys = ['TASKS_DB_PG_DSN', 'TASKS_DB_PG_USER', 'TASKS_DB_PG_PASSWORD', 'PG_DSN', 'PG_USER', 'PG_PASSWORD', 'PGPASS', 'TASKS_DB'];
+foreach ($envKeys as $k) {
+    $v = getenv($k);
+    if ($v !== false && $v !== '') putenv("$k=$v");
+}
+
+if (!getenv('TASKS_DB_PG_DSN')) {
+    if (!isset($argv[1])) {
+        fwrite(STDERR, "tasks-pg: użycie: tasks-pg <TASKS_DB_PG_DSN> [user] [password] [tasks args...]\n");
+        fwrite(STDERR, "  lub: TASKS_DB_PG_DSN=\"...\" tasks-pg [args...]\n");
+        exit(1);
+    }
+    putenv('TASKS_DB_PG_DSN=' . $argv[1]);
+    if (isset($argv[2])) putenv('TASKS_DB_PG_USER=' . $argv[2]);
+    if (isset($argv[3])) putenv('TASKS_DB_PG_PASSWORD=' . $argv[3]);
+    $restArgs = array_slice($argv, 4);
+} else {
+    $restArgs = array_slice($argv, 1);
+}
+
+$cli = '/home/lukasz/.local/bin/tasks';
+if (!file_exists($cli)) {
+    fwrite(STDERR, "tasks-pg: nie znaleziono $cli\n");
+    exit(1);
+}
+
+$_SERVER['argv'] = array_merge([$cli], $restArgs);
+chdir(getcwd() ?: '/home/lukasz');
+include $cli;
+

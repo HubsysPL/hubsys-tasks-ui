@@ -68,6 +68,28 @@ db.exec(`
     FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE,
     FOREIGN KEY (member_id) REFERENCES team_members(id) ON DELETE CASCADE
   );
+  CREATE TABLE IF NOT EXISTS api_keys (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent_name TEXT UNIQUE NOT NULL,
+    key_hash TEXT NOT NULL,
+    key_prefix TEXT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_used_at DATETIME,
+    revoked_at DATETIME
+  );
+  CREATE TABLE IF NOT EXISTS audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent_name TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target_id TEXT,
+    method TEXT,
+    path TEXT,
+    before_json TEXT,
+    after_json TEXT,
+    ip TEXT,
+    status_code INTEGER,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
   CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project);
   CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 `);
