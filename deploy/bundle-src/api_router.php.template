@@ -905,6 +905,52 @@ if (preg_match('#^/api/attachments/(\d+)$#', $path, $m) && $method === 'DELETE')
     json_out(['ok' => true]);
 }
 
+// POST /api/webhooks/git or /api/webhooks/forgejo — Git.Hubsys.pl / Forgejo Webhook integration (HUB-24)
+if (($path === '/api/webhooks/git' || $path === '/api/webhooks/forgejo') && $method === 'POST') {
+    $payload = json_decode(file_get_contents('php://input'), true) ?? [];
+    $commits = $payload['commits'] ?? [];
+    $repo = $payload['repository']['name'] ?? ($payload['repository']['full_name'] ?? 'git');
+    $processed = [];
+
+    foreach ($commits as $c) {
+        $msg = $c['message'] ?? '';
+        $hash = substr($c['id'] ?? '', 0, 7);
+        $url = $c['url'] ?? '';
+        $author = $c['author']['name'] ?? ($c['author']['username'] ?? 'Git');
+
+        // Znajdź wszystkie identyfikatory zadań (np. HUB-24, OFF-15, NEX-26)
+        if (preg_match_all('/\b([A-Z]{3,4}-\d+)\b/', $msg, $matches)) {
+            $taskIds = array_unique($matches[1]);
+            foreach ($taskIds as $tId) {
+                $stmt = $db->prepare('SELECT * FROM tasks WHERE id = ?');
+                $stmt->execute([$tId]);
+                $task = $stmt->fetch();
+                if (!$task) continue;
+
+                // Dodaj notatkę o commicie
+                $noteText = "🔗 Commit [`{$hash}`]({$url}) w repozytorium **{$repo}** ({$author}):\n{$msg}";
+                $noteId = bin2hex(random_bytes(6));
+                $now = date('Y-m-d H:i:s');
+                $ins = $db->prepare('INSERT INTO task_notes (id, task_id, author, content, created_at) VALUES (?, ?, ?, ?, ?)');
+                $ins->execute([$noteId, $tId, "git:{$author}", $noteText, $now]);
+
+                // Jeśli commit zamyka zadanie (closes/fixes/done/resolves)
+                $isClosing = (bool) preg_match('/\b(close|closes|closed|fix|fixes|fixed|done|resolve|resolves)\s+' . preg_quote($tId, '/') . '\b/i', $msg);
+                if ($isClosing && $task['status'] !== 'DONE') {
+                    $db->prepare("UPDATE tasks SET status = 'DONE', updated_at = ? WHERE id = ?")->execute([$now, $tId]);
+                    $task['status'] = 'DONE';
+                    notify_bot('task.done', $task, $task['assignee'] ?? $task['agent_name'], "✅ Task **{$tId}** zamknięty przez commit w **{$repo}**:\n{$msg}\n{$url}");
+                }
+
+                $processed[] = ['task_id' => $tId, 'commit' => $hash, 'closed' => $isClosing];
+            }
+        }
+    }
+
+    json_out(['ok' => true, 'processed' => $processed]);
+}
+
+
 
 function notify_bot(string $eventType, array $task, ?string $recipientAgent, string $message): void {
     if (!$recipientAgent) return;
