@@ -33,6 +33,7 @@ export default function App() {
   const [showMembers, setShowMembers] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [showApiKeys, setShowApiKeys] = useState(false);
   const [showDocs, setShowDocs] = useState(false);
   const [pendingInvitations, setPendingInvitations] = useState<Array<{ id: number; project_slug: string; project_name: string; project_prefix: string; inviter_name: string | null; role: string; message: string | null }>>([]);
@@ -147,23 +148,59 @@ export default function App() {
           <div className="flex items-center gap-2">
             {authChecked && (
               user ? (
-                <div className="flex items-center gap-2 bg-slate-100 border border-slate-200 rounded-full pl-1 pr-1 py-1">
-                  {user.avatar_url ? (
-                    <img src={user.avatar_url} alt={formatMemberName(user.name)} className="w-7 h-7 rounded-full object-cover" referrerPolicy="no-referrer" title={formatMemberName(user.name)} />
-                  ) : (
-                    <span className="w-7 h-7 rounded-full bg-blue-700 text-white text-xs font-black flex items-center justify-center">
-                      {(formatMemberName(user.name) || '?')[0].toUpperCase()}
+                <div className="relative" onClick={(e) => e.stopPropagation()}>
+                  <button
+                    onClick={() => setUserMenuOpen(!userMenuOpen)}
+                    className="flex items-center gap-2 bg-slate-100 hover:bg-slate-200/70 border border-slate-200 rounded-full pl-1 pr-2.5 py-1 transition"
+                    title={formatMemberName(user.name)}
+                  >
+                    {user.avatar_url ? (
+                      <img src={user.avatar_url} alt={formatMemberName(user.name)} className="w-7 h-7 rounded-full object-cover" referrerPolicy="no-referrer" />
+                    ) : (
+                      <span className="w-7 h-7 rounded-full bg-blue-700 text-white text-xs font-black flex items-center justify-center">
+                        {(formatMemberName(user.name) || '?')[0].toUpperCase()}
+                      </span>
+                    )}
+                    <span className="text-xs font-bold text-slate-700 hidden sm:inline max-w-[140px] truncate">
+                      {formatMemberName(user.name)}
                     </span>
+                    <svg className={`w-3 h-3 text-slate-400 transition-transform ${userMenuOpen ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M19 9l-7 7-7-7" /></svg>
+                  </button>
+
+                  {userMenuOpen && (
+                    <>
+                      <div className="fixed inset-0 z-30" onClick={() => setUserMenuOpen(false)} />
+                      <div className="absolute right-0 top-full mt-2 w-64 bg-white border border-slate-200 rounded-2xl shadow-2xl py-2 z-40 text-xs">
+                        <div className="px-3 py-2 border-b border-slate-100">
+                          <div className="font-bold text-slate-900 truncate">{formatMemberName(user.name)}</div>
+                          <div className="text-[10px] text-slate-500 font-mono truncate">{user.email}</div>
+                        </div>
+                        <div className="py-1">
+                          <button onClick={() => { setShowProfile(true); setUserMenuOpen(false); }} className="w-full text-left px-3 py-2 hover:bg-slate-50 flex items-center gap-2.5 text-slate-700">
+                            <span>👤</span><span>Mój profil</span>
+                          </button>
+                          <button onClick={() => { setShowProjects(true); setUserMenuOpen(false); }} className="w-full text-left px-3 py-2 hover:bg-slate-50 flex items-center gap-2.5 text-slate-700">
+                            <span>📁</span><span>Projekty <span className="ml-auto text-[10px] text-slate-400">({projects.length})</span></span>
+                          </button>
+                          <button onClick={() => { setShowMembers(true); setUserMenuOpen(false); }} className="w-full text-left px-3 py-2 hover:bg-slate-50 flex items-center gap-2.5 text-slate-700">
+                            <span>👥</span><span>Zespół <span className="ml-auto text-[10px] text-slate-400">({members.length})</span></span>
+                          </button>
+                          <button onClick={() => { setShowApiKeys(true); setUserMenuOpen(false); }} className="w-full text-left px-3 py-2 hover:bg-slate-50 flex items-center gap-2.5 text-slate-700">
+                            <span>🔑</span><span>Klucze API i tokeny AI</span>
+                          </button>
+                          <button onClick={() => { setShowDocs(true); setUserMenuOpen(false); }} className="w-full text-left px-3 py-2 hover:bg-slate-50 flex items-center gap-2.5 text-slate-700">
+                            <span>📚</span><span>Dokumentacja REST API</span>
+                          </button>
+                        </div>
+                        <div className="border-t border-slate-100 pt-1">
+                          <button onClick={logout} className="w-full text-left px-3 py-2 hover:bg-rose-50 text-rose-700 flex items-center gap-2.5 font-bold">
+                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" /></svg>
+                            <span>Wyloguj</span>
+                          </button>
+                        </div>
+                      </div>
+                    </>
                   )}
-                  <span className="text-xs font-bold text-slate-700 hidden sm:inline max-w-[140px] truncate">
-                    {formatMemberName(user.name)}
-                  </span>
-                  <button onClick={() => setShowProfile(true)} className="btn-ghost !p-1.5 text-slate-500 hover:text-blue-600" title="Profil">
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg>
-                  </button>
-                  <button onClick={logout} className="btn-ghost !p-1.5 text-slate-500 hover:text-rose-600" title="Wyloguj">
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" /></svg>
-                  </button>
                 </div>
               ) : (
                 <button onClick={login} className="btn-primary !py-1.5 !text-xs">
@@ -187,22 +224,6 @@ export default function App() {
               </kbd>
             </button>
 
-            <button onClick={() => setShowProjects(true)} className="btn-ghost !p-2 !text-xs" title="Zarządzaj projektami">
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" /></svg>
-              <span className="hidden lg:inline ml-1">Projekty ({projects.length})</span>
-            </button>
-            <button onClick={() => setShowMembers(true)} className="btn-ghost !p-2 !text-xs" title="Zarządzaj zespołem">
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" /></svg>
-              <span className="hidden lg:inline ml-1">Zespół ({members.length})</span>
-            </button>
-            <button onClick={() => setShowApiKeys(true)} className="btn-ghost !p-2 !text-xs" title="Zarządzaj kluczami API i tokenami AI (HUB-62)">
-              <span className="text-sm">🔑</span>
-              <span className="hidden xl:inline ml-1">Klucze API</span>
-            </button>
-            <button onClick={() => setShowDocs(true)} className="btn-ghost !p-2 !text-xs" title="Dokumentacja REST API (HUB-72)">
-              <span className="text-sm">📚</span>
-              <span className="hidden xl:inline ml-1">API Docs</span>
-            </button>
             <ProjectSwitcher
               projects={projectsList}
               current={projectFilter}
