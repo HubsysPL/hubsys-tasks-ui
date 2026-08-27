@@ -211,8 +211,10 @@ async function cmdSearch(q) {
 
 async function cmdNew(project, title) {
   if (!project || !title) return 'Użycie: `!tasks new <project> <tytuł>`';
-  const { data } = await tasksApi('/tasks', { method: 'POST', body: { project, title } });
-  return `✅ Utworzono **${data.id}** w projekcie ${project}: ${data.title}`;
+  const isBug = title.toLowerCase().includes('bug') || title.toLowerCase().includes('błąd') || title.includes('BUG-');
+  const priority = isBug ? 'HIGH' : 'MEDIUM';
+  const { data } = await tasksApi('/tasks', { method: 'POST', body: { project, title, priority } });
+  return `✅ Utworzono **${data.id}** [${priority}] w projekcie ${project}: ${data.title}`;
 }
 
 async function cmdDone(id) {

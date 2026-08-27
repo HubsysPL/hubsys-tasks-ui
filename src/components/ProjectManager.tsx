@@ -31,6 +31,7 @@ export function ProjectManager({ projects, onCreate, onUpdate, onDelete, onClose
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState<Partial<Project> & { slug?: string }>({});
+  const [confirmTarget, setConfirmTarget] = useState<Project | null>(null);
 
   function startCreate() {
     setForm({
@@ -109,11 +110,16 @@ export function ProjectManager({ projects, onCreate, onUpdate, onDelete, onClose
 
   const [filter, setFilter] = useState<'all' | 'active' | 'archived'>('active');
 
-  async function remove(p: Project) {
-    if (!confirm(`Zarchiwizować projekt "${p.name}" (${p.slug})?\n\nProjekt i jego zadania zostaną ukryte w głównym widoku, ale zachowane w archiwum.`)) return;
+  function remove(p: Project) {
+    setConfirmTarget(p);
+  }
+
+  async function confirmArchive() {
+    if (!confirmTarget) return;
     setSubmitting(true);
+    setConfirmTarget(null);
     try {
-      await onDelete(p.slug);
+      await onDelete(confirmTarget.slug);
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -352,6 +358,36 @@ export function ProjectManager({ projects, onCreate, onUpdate, onDelete, onClose
           </div>
         )}
       </div>
+
+      {/* Inline confirm dialog — zamiast confirm() blokowanego przez przeglądarkę */}
+      {confirmTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="bg-white rounded-xl shadow-2xl p-6 max-w-sm w-full mx-4">
+            <h3 className="text-base font-bold text-slate-900 mb-2">Archiwizować projekt?</h3>
+            <p className="text-sm text-slate-600 mb-1">
+              <span className="font-bold">{confirmTarget.name}</span> ({confirmTarget.slug})
+            </p>
+            <p className="text-sm text-slate-500 mb-5">
+              Projekt i jego zadania zostaną ukryte w głównym widoku, ale zachowane w archiwum.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setConfirmTarget(null)}
+                className="btn-secondary"
+              >
+                Anuluj
+              </button>
+              <button
+                onClick={confirmArchive}
+                disabled={submitting}
+                className="btn-primary bg-rose-600 hover:bg-rose-700"
+              >
+                Archiwizuj
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
