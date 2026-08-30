@@ -579,7 +579,7 @@ if ($path === '/api/projects' && $method === 'POST') {
     $prefix = strtoupper(trim($body['prefix'] ?? substr($slug, 0, 3)));
     $desc = $body['description'] ?? null;
     $color = $body['color'] ?? 'blue';
-    $isActive = isset($body['is_active']) ? ($body['is_active'] ? 1 : 0) : 1;
+    $isActiveSql = (isset($body['is_active']) && !$body['is_active']) ? 'false' : 'true';
     $status = $body['status'] ?? 'active';
     $parentSlug = !empty($body['parent_slug']) ? $body['parent_slug'] : null;
     $sortOrder = (int)($body['sort_order'] ?? 0);
@@ -589,8 +589,8 @@ if ($path === '/api/projects' && $method === 'POST') {
     $contactEmail = $body['contact_email'] ?? null;
     $matrixRoomId = $body['matrix_room_id'] ?? null;
 
-    $stmt = $db->prepare('INSERT INTO projects (slug, name, prefix, description, color, is_active, status, parent_slug, sort_order, logo_url, repository_url, website, contact_email, matrix_room_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-    $stmt->execute([$slug, $name, $prefix, $desc, $color, $isActive, $status, $parentSlug, $sortOrder, $logoUrl, $repoUrl, $website, $contactEmail, $matrixRoomId]);
+    $stmt = $db->prepare("INSERT INTO projects (slug, name, prefix, description, color, is_active, status, parent_slug, sort_order, logo_url, repository_url, website, contact_email, matrix_room_id) VALUES (?, ?, ?, ?, ?, $isActiveSql, ?, ?, ?, ?, ?, ?, ?, ?)");
+    $stmt->execute([$slug, $name, $prefix, $desc, $color, $status, $parentSlug, $sortOrder, $logoUrl, $repoUrl, $website, $contactEmail, $matrixRoomId]);
 
     $stmt = $db->prepare('SELECT p.*, 0 AS task_count, 0 AS done_count FROM projects p WHERE p.slug = ?');
     $stmt->execute([$slug]);
@@ -613,12 +613,14 @@ if (preg_match('#^/api/projects/([a-zA-Z0-9_\-]+)$#', $path, $m) && $method === 
     $updates = []; $params = [];
     foreach (['name', 'prefix', 'description', 'color', 'is_active', 'status', 'parent_slug', 'sort_order', 'logo_url', 'repository_url', 'website', 'contact_email', 'matrix_room_id'] as $f) {
         if (array_key_exists($f, $body)) {
-            $updates[] = "$f = ?";
             if ($f === 'is_active') {
-                $params[] = $body[$f] ? 1 : 0;
+                $val = !empty($body[$f]) ? 'true' : 'false';
+                $updates[] = "is_active = $val";
             } elseif ($f === 'parent_slug' && empty($body[$f])) {
+                $updates[] = "parent_slug = ?";
                 $params[] = null;
             } else {
+                $updates[] = "$f = ?";
                 $params[] = $body[$f];
             }
         }
@@ -652,7 +654,7 @@ if (preg_match('#^/api/projects/([a-zA-Z0-9_\-]+)$#', $path, $m) && $method === 
     $before = $stmt->fetch();
     if (!$before) json_out(['error' => 'project not found'], 404);
     // Soft-archive project per HUB-75
-    $db->prepare('UPDATE projects SET is_active = 0, status = \'archived\' WHERE slug = ?')->execute([$slug]);
+    $db->prepare("UPDATE projects SET is_active = false, status = 'archived' WHERE slug = ?")->execute([$slug]);
     json_out(['data' => ['archived' => $slug]]);
 }
 
