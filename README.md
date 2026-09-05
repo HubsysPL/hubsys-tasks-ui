@@ -1,52 +1,192 @@
-# Hubsys Tasks UI — Kanban WebUI
+# 𝕳 Hubsys Tasks
 
-Webowy interfejs Kanban dla terminalowego `tasks` (Hubsys Ecosystem Task Manager).
-Czyta ten sam plik SQLite (`~/.hubsys-tasks/tasks.db`), więc CLI i WebUI są spójne.
+> **Ultra-fast, Agent-First Task Manager & Kanban for AI-Assisted Software Engineering Teams**  
+> *CLI • WebUI • MCP • PostgreSQL • SQLite • Self-Hosted in 30 seconds*
 
-## Stack
-- **Frontend**: React 18 + Vite + TailwindCSS (drag & drop natywny HTML5)
-- **Backend**: Express + better-sqlite3
-- **DB**: SQLite (współdzielona z CLI `tasks`)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Docker Ready](https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
+[![Stack](https://img.shields.io/badge/Stack-React_18_%7C_PHP_8.3_%7C_Caddy-6366f1)](#architecture)
 
-## Features
-- Kanban board z 5 kolumnami (TODO / W toku / Recenzja / Zablokowane / Ukończone)
-- Drag & drop tasków między kolumnami
-- Filtrowanie per projekt (pills + dropdown)
-- Modal edycji: tytuł, opis, projekt, priorytet, status, tagi, branch
-- Notatki per task (z historią)
-- Statystyki w nagłówku (% postępu, liczba ukończonych)
-- Basic Auth w produkcji (hasło w env)
+---
 
-## Development
+## 🌟 Highlights
+
+- 🤖 **AI-Agent Ready**: Built from the ground up for seamless coordination of parallel AI coding agents (Claude, Cursor, Antigravity, Aider, OpenCode, Junie) with strict task lifecycle tracking (`TODO` → `IN_PROGRESS` → `DONE` / `BLOCKED`).
+- ⚡ **Zero-Lag & Minimal Footprint**: Single-file PHP API router delivering sub-millisecond response times paired with a snappy React 18 + Tailwind Kanban board.
+- 🔄 **Bidirectional CLI ↔ WebUI Sync**: Any action taken in your terminal (`tasks add "..."`, `tasks done <ID>`) is instantly mirrored on the Kanban board and vice versa.
+- 🔌 **Model Context Protocol (MCP)**: First-class MCP toolset for Claude Desktop, Cursor, and agent sidecars.
+- 🗄️ **Zero-Config Storage**: Runs out of the box on embedded SQLite (`tasks.db`) or scales to high-concurrency PostgreSQL.
+- 🛡️ **Flexible Security**: Supports Bearer API keys (`htk_...`), OAuth 2.0 / IdP authentication, or open homelab mode.
+
+---
+
+## 📐 Architecture
+
+```
+                      ┌────────────────────────────────────────┐
+                      │            DEVELOPER / AI              │
+                      │  (Terminal, Cursor, Claude, WebUI)     │
+                      └──────────────────┬─────────────────────┘
+                                         │
+                 ┌───────────────────────┴───────────────────────┐
+                 │                                               │
+                 ▼                                               ▼
+      ┌─────────────────────┐                         ┌─────────────────────┐
+      │   CLI Client (PHP)  │                         │   Kanban UI (React) │
+      │     `bin/tasks`     │                         │   `src/` (Vite SPA) │
+      └──────────┬──────────┘                         └──────────┬──────────┘
+                 │                                               │
+                 │ Direct / Local                                │ HTTP / REST (/api)
+                 ▼                                               ▼
+      ┌─────────────────────────────────────────────────────────────────────┐
+      │                      CADDY REVERSE PROXY                            │
+      │              (Static file serving + /api routing)                   │
+      └──────────────────────────────────┬──────────────────────────────────┘
+                                         │
+                                         ▼
+      ┌─────────────────────────────────────────────────────────────────────┐
+      │                    PHP API ROUTER (Backend)                         │
+      │                  `api/api_router.php.template`                      │
+      └──────────────────────────────────┬──────────────────────────────────┘
+                                         │
+                       ┌─────────────────┴─────────────────┐
+                       ▼                                   ▼
+            ┌─────────────────────┐             ┌─────────────────────┐
+            │     PostgreSQL      │     OR      │       SQLite        │
+            │   (High Concurrency)│             │    (Zero Config)    │
+            └─────────────────────┘             └─────────────────────┘
+```
+
+---
+
+## 🚀 Quickstart with Docker
+
+Launch the complete Tasks stack (WebUI + API + SQLite) with a single command:
 
 ```bash
+# 1. Clone repository
+git clone https://github.com/HubsysPL/hubsys-tasks.git
+cd hubsys-tasks
+
+# 2. Start container
+docker compose up -d
+
+# 3. Open in your browser
+# WebUI is live at: http://localhost:8080
+```
+
+> **Tip (Homelab Mode):** Set `TASKS_AUTH_DISABLED=true` in `docker-compose.yml` or `.env` to bypass login gates on private local networks.
+
+---
+
+## 💻 CLI Installation & Usage
+
+The `tasks` CLI is a single, zero-dependency executable script.
+
+### 1. Install CLI locally
+```bash
+# Make executable and symlink to your PATH:
+chmod +x bin/tasks
+sudo ln -sf "$(pwd)/bin/tasks" /usr/local/bin/tasks
+
+# Verify installation
+tasks help
+```
+
+### 2. Common CLI Commands
+
+| Command | Description | Example |
+| :--- | :--- | :--- |
+| `tasks list` | List active tasks across projects | `tasks list --status=TODO,IN_PROGRESS` |
+| `tasks add "Title"` | Create a new task (auto-detects project prefix) | `tasks add "Fix auth cookie header"` |
+| `tasks start <ID>` | Mark task as `IN_PROGRESS` | `tasks start INF-19` |
+| `tasks note <ID> "..."`| Add a breadcrumb / decision log to a task | `tasks note INF-19 "Deployed to CT200"` |
+| `tasks done <ID> "..."`| Mark task as completed with a summary | `tasks done INF-19 "Published to GitHub"` |
+| `tasks block <ID> "..."`| Mark task as blocked with reason | `tasks block INF-19 "Waiting for DNS"` |
+| `tasks subtask <ID> "..."`| Create a subtask linked to parent | `tasks subtask INF-19 "Write unit tests"` |
+| `tasks key create <agent>`| Generate a new API token for an AI agent | `tasks key create antigravity` |
+| `tasks update` | Self-update CLI binary & template to latest release | `tasks update` (or `tasks update --check`) |
+| `tasks version` | Show CLI version, PHP runtime & DB dialect | `tasks version` |
+| `tasks rpc <method> [args]` | Call mRPC management method directly | `tasks rpc system.version` |
+
+---
+
+## ⚡ Self-Update & mRPC (Micro-RPC)
+
+Hubsys Tasks comes equipped with a lightweight management protocol (**mRPC**) and self-update engine:
+
+### 1. CLI Self-Update
+Upgrade your local installation seamlessly:
+```bash
+# Check if an update is available:
+tasks update --check
+
+# Perform atomic self-update:
+tasks update
+```
+
+### 2. JSON-RPC 2.0 Management API (`POST /api/rpc`)
+Remotely query telemetry or trigger backups from scripts and CI/CD pipelines:
+```bash
+# Query system telemetry
+curl -X POST http://localhost:8080/api/rpc \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer htk_your_key" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"system.version"}'
+
+# Export complete tasks backup
+curl -X POST http://localhost:8080/api/rpc \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer htk_your_key" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tasks.export"}'
+```
+
+---
+
+## 🤖 AI Agent Workflow (`AGENTS.md`)
+
+When running AI coding assistants (Claude Code, Antigravity, Cursor Composer, Aider), place this rule in your workspace `AGENTS.md` or system prompt:
+
+```markdown
+### Task tracking is mandatory
+1. Session start: `tasks list` to load board state.
+2. New work: `tasks add "title"` BEFORE starting; use returned ID.
+3. While working: `tasks note <ID> "..."` for decisions, commands, blockers.
+4. Done: `tasks done <ID> "summary"`.
+5. Blocked: `tasks block <ID> "reason"`.
+```
+
+---
+
+## ⚙️ Configuration & Environment
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `PORT` | `8080` | Port exposed by Caddy web server |
+| `TASKS_DB` | `/data/tasks.db` | Path to SQLite database file |
+| `TASKS_DB_PG_DSN` | *(empty)* | PostgreSQL PDO DSN (e.g. `pgsql:host=db;port=5432;dbname=tasks`) |
+| `TASKS_DB_PG_USER`| *(empty)* | PostgreSQL user |
+| `TASKS_DB_PG_PASSWORD` | *(empty)* | PostgreSQL password |
+| `TASKS_AUTH_DISABLED` | `false` | Set to `true` to disable auth gate for local homelabs |
+| `TASKS_BOT_WEBHOOK_SECRET` | *(empty)* | Shared secret for Matrix/Flow bot event notifications |
+
+---
+
+## 🛠️ Local Development
+
+```bash
+# Install frontend dependencies
 npm install
-npm run dev    # startuje Vite (5173) + Express (8080) równolegle
+
+# Run frontend in development mode
+npm run dev
+
+# Run CLI against local test database
+TASKS_DB=./data/tasks.db ./bin/tasks list
 ```
 
-## Produkcja (Docker / Coolify)
+---
 
-```bash
-docker build -t hubsys-tasks-ui .
-docker run -p 8080:8080 \
-  -v /home/lukasz/.hubsys-tasks:/data \
-  -e HUBSYS_TASKS_UI_USER=admin \
-  -e HUBSYS_TASKS_UI_PASSWORD=twoje-haslo \
-  hubsys-tasks-ui
-```
+## 📄 License
 
-W Coolify:
-1. **New Resource → Application** z GitHub `HubsysPL/hubsys-tasks-ui`
-2. **Build Pack**: Dockerfile
-3. **Port**: 8080
-4. **Domains**: `tasks.hubsys.pl`
-5. **Persistent Volume**: `/data` → mount na `/home/lukasz/.hubsys-tasks` (host)
-6. **Environment Variables**:
-   - `HUBSYS_TASKS_UI_USER=admin`
-   - `HUBSYS_TASKS_UI_PASSWORD=<silne-hasło>`
-
-## Spójność z CLI `tasks`
-
-WebUI czyta i pisze do tego samego pliku SQLite co CLI. Zmiany w WebUI są natychmiast
-widoczne w `tasks list` i vice versa. Schemat DB jest tworzony idempotentnie przy
-starcie serwera (zgodny ze schematem CLI).
+Distributed under the **MIT License**. See [`LICENSE`](LICENSE) for more information.

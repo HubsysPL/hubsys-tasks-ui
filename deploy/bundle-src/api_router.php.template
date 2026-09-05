@@ -184,6 +184,12 @@ if (!$agent && $_SESSION && ($_SESSION['user']['email'] ?? $_SESSION['user']['na
     $_AGENT = $agent;
 }
 
+// Public / Self-hosted without auth mode (opcjonalny dla homelabów)
+if (!$agent && (getenv('TASKS_AUTH_DISABLED') === 'true' || getenv('TASKS_AUTH_DISABLED') === '1' || getenv('TASKS_PUBLIC') === '1')) {
+    $agent = getenv('TASKS_DEFAULT_USER') ?: 'admin';
+    $_AGENT = $agent;
+}
+
 $publicPaths = ['/api/health', '/api/openapi.json', '/api/auth/login', '/api/auth/callback', '/api/auth/me', '/api/auth/logout', '/api/bots', '/api/bots/avatar'];
 if (!$agent && !in_array($path, $publicPaths, true) && strpos($path, '/api/bots/') !== 0) {
     audit_log($db, 'unauthorized', null, $method, $path, null, null, $ip, 401);
@@ -233,20 +239,142 @@ function generate_id($db, $prefix) {
     return $prefix . '-' . ($max + 1);
 }
 
+const TASKS_VERSION = '1.1.0';
+
 function clean_member_name(?string $name): string {
     if (!$name) return '';
     return trim(preg_replace('/\s*\([Hh][Ii][Dd][:\-]\s*[^)]+\)/i', '', $name));
 }
 
+function get_system_telemetry($db): array {
+    global $DB_DIALECT;
+    $stats = $db->query("SELECT COUNT(*) as total, SUM(CASE WHEN status='DONE' THEN 1 ELSE 0 END) as done, SUM(CASE WHEN status='IN_PROGRESS' THEN 1 ELSE 0 END) as wip, SUM(CASE WHEN status='BLOCKED' THEN 1 ELSE 0 END) as blocked, SUM(CASE WHEN status='TODO' THEN 1 ELSE 0 END) as todo FROM tasks")->fetch();
+    return [
+        'version' => TASKS_VERSION,
+        'php_version' => PHP_VERSION,
+        'db_dialect' => $DB_DIALECT,
+        'server_time' => date('c'),
+        'timestamp' => time(),
+        'memory_usage_bytes' => memory_get_usage(true),
+        'stats' => [
+            'total' => (int)($stats['total'] ?? 0),
+            'done' => (int)($stats['done'] ?? 0),
+            'wip' => (int)($stats['wip'] ?? 0),
+            'blocked' => (int)($stats['blocked'] ?? 0),
+            'todo' => (int)($stats['todo'] ?? 0),
+        ],
+    ];
+}
+
+function check_system_update(): array {
+    $branch = getenv('TASKS_UPDATE_BRANCH') ?: 'main';
+    $baseUrl = getenv('TASKS_UPDATE_BASE_URL') ?: "https://raw.githubusercontent.com/HubsysPL/hubsys-tasks/$branch";
+    $url = "$baseUrl/api/api_router.php.template";
+    
+    $ctx = stream_context_create([
+        'http' => [
+            'timeout' => 5,
+            'header' => "User-Agent: HubsysTasks-mRPC/" . TASKS_VERSION . "\r\n",
+        ],
+        'ssl' => ['verify_peer' => false, 'verify_peer_name' => false],
+    ]);
+    
+    $remoteContent = @file_get_contents($url, false, $ctx);
+    if (!$remoteContent) {
+        $forgejoUrl = "https://git.hubsys.pl/HubsysPL/hubsys-tasks-ui/raw/branch/$branch/api/api_router.php.template";
+        $remoteContent = @file_get_contents($forgejoUrl, false, $ctx);
+    }
+    
+    $remoteVersion = TASKS_VERSION;
+    if ($remoteContent && preg_match('/const TASKS_VERSION = \'([^\']+)\';/', $remoteContent, $m)) {
+        $remoteVersion = $m[1];
+    }
+    
+    $hasUpdate = version_compare($remoteVersion, TASKS_VERSION, '>');
+    return [
+        'current_version' => TASKS_VERSION,
+        'latest_version' => $remoteVersion,
+        'update_available' => $hasUpdate,
+        'checked_at' => date('c'),
+        'channel' => $branch,
+    ];
+}
+
+function handle_mrpc_call($db, string $rpcMethod, array $params): array {
+    switch ($rpcMethod) {
+        case 'system.version':
+        case 'system.telemetry':
+            return get_system_telemetry($db);
+
+        case 'system.checkUpdate':
+            return check_system_update();
+
+        case 'system.ping':
+            return ['pong' => true, 'time' => time()];
+
+        case 'tasks.stats':
+            $stmt = $db->query("SELECT project, status, COUNT(*) as count FROM tasks GROUP BY project, status");
+            return ['data' => $stmt->fetchAll()];
+
+        case 'tasks.export':
+            $tasks = $db->query("SELECT * FROM tasks ORDER BY created_at ASC")->fetchAll();
+            $notes = $db->query("SELECT * FROM task_notes ORDER BY created_at ASC")->fetchAll();
+            $projects = $db->query("SELECT * FROM projects ORDER BY slug ASC")->fetchAll();
+            return [
+                'exported_at' => date('c'),
+                'version' => TASKS_VERSION,
+                'projects' => $projects,
+                'tasks' => $tasks,
+                'notes' => $notes,
+            ];
+
+        default:
+            return ['error' => 'Method not found', 'method' => $rpcMethod];
+    }
+}
+
 // Routes
-if ($path === '/api/health') { json_out(['ok' => true, 'ts' => time(), 'dialect' => $DB_DIALECT]); }
+if ($path === '/api/health') { 
+    json_out([
+        'ok' => true, 
+        'ts' => time(), 
+        'version' => TASKS_VERSION, 
+        'dialect' => $DB_DIALECT
+    ]); 
+}
+
+// mRPC (Micro-RPC) Endpoint
+if ($path === '/api/rpc' && $method === 'POST') {
+    $raw = file_get_contents('php://input');
+    $input = json_decode($raw, true);
+    if (!$input || !isset($input['method'])) {
+        json_out(['jsonrpc' => '2.0', 'error' => ['code' => -32600, 'message' => 'Invalid Request: method required']], 400);
+    }
+    $id = $input['id'] ?? null;
+    $rpcMethod = (string)$input['method'];
+    $params = (array)($input['params'] ?? []);
+    
+    $res = handle_mrpc_call($db, $rpcMethod, $params);
+    json_out(['jsonrpc' => '2.0', 'id' => $id, 'result' => $res]);
+}
+
+// REST System endpoints
+if ($path === '/api/system/version' && $method === 'GET') {
+    json_out(['data' => get_system_telemetry($db)]);
+}
+if ($path === '/api/system/update' && $method === 'GET') {
+    json_out(['data' => check_system_update()]);
+}
+if ($path === '/api/system/export' && $method === 'GET') {
+    json_out(['data' => handle_mrpc_call($db, 'tasks.export', [])]);
+}
 
 if ($path === '/api/openapi.json' && $method === 'GET') {
     $spec = [
         'openapi' => '3.0.3',
         'info' => [
             'title' => 'Hubsys Tasks API',
-            'version' => '1.0.0',
+            'version' => TASKS_VERSION,
             'description' => 'Centralne API do zarządzania zadaniami, projektami, zespołami i kluczami API w Ekosystemie Hubsys.',
         ],
         'servers' => [

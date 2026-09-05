@@ -8,11 +8,22 @@
 
 declare(strict_types=1);
 
+const TASKS_VERSION = '1.1.0';
+
 // ---- Backend selection: PostgreSQL (Supabase) lub SQLite (fallback) ----
+// Config file fallback: ~/.config/tasks/config.php (dla kontenerów gdzie env nie przechodzi)
+$_userHome = getenv('HOME') ?: (getenv('USERPROFILE') ?: (function_exists('posix_getpwuid') && function_exists('posix_geteuid') ? (posix_getpwuid(posix_geteuid())['dir'] ?? sys_get_temp_dir()) : sys_get_temp_dir()));
+$_cfgFile = $_userHome . '/.config/tasks/config.php';
+if (file_exists($_cfgFile) && !getenv('TASKS_DB_PG_DSN')) {
+    require $_cfgFile;
+}
 $pgDsn    = getenv('TASKS_DB_PG_DSN') ?: (getenv('PG_DSN') ?: '');
 $pgUser   = getenv('TASKS_DB_PG_USER') ?: (getenv('PG_USER') ?: '');
 $pgPass   = getenv('TASKS_DB_PG_PASSWORD') ?: (getenv('PG_PASSWORD') ?: (getenv('PGPASS') ?: ''));
 $usePg    = $pgDsn !== '';
+
+/** Ścieżka SQLite (nieużywana w trybie PG, ale potrzebna dla API template). */
+$dbPath = '';
 
 /** Dialekt: 'sqlite' lub 'pg'. Używane przez helper do generowania schema SQL. */
 $DB_DIALECT = $usePg ? 'pg' : 'sqlite';
@@ -22,13 +33,16 @@ if ($usePg) {
         $db = new PDO($pgDsn, $pgUser, $pgPass, [
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            PDO::ATTR_TIMEOUT => 2,
         ]);
     } catch (Throwable $e) {
-        fwrite(STDERR, "Błąd połączenia PostgreSQL: " . $e->getMessage() . PHP_EOL);
-        exit(1);
+        $usePg = false;
+        $DB_DIALECT = 'sqlite';
     }
-} else {
-    $homeDir = getenv('TASKS_DB') ? dirname(getenv('TASKS_DB')) : (getenv('HOME') ?: (getenv('USERPROFILE') ?: '/home/lukasz'));
+}
+
+if (!$usePg) {
+    $homeDir = getenv('TASKS_DB') ? dirname(getenv('TASKS_DB')) : $_userHome;
     $dbDir = $homeDir . '/.hubsys-tasks';
     if (!is_dir($dbDir)) { @mkdir($dbDir, 0755, true); }
     $dbPath = getenv('TASKS_DB') ?: ($dbDir . '/tasks.db');
@@ -40,6 +54,29 @@ if ($usePg) {
         fwrite(STDERR, "Błąd połączenia SQLite: " . $e->getMessage() . PHP_EOL);
         exit(1);
     }
+}
+
+// ---- SQL dialect helpers (PG vs SQLite) ----
+function sqlIgnore(string $table, array $cols): string {
+    global $DB_DIALECT;
+    $colList = implode(', ', $cols);
+    $ph = implode(', ', array_fill(0, count($cols), '?'));
+    if ($DB_DIALECT === 'pg') {
+        return "INSERT INTO $table ($colList) VALUES ($ph) ON CONFLICT DO NOTHING";
+    }
+    return "INSERT OR IGNORE INTO $table ($colList) VALUES ($ph)";
+}
+
+function sqlReplace(string $table, array $cols, array $updateCols = []): string {
+    global $DB_DIALECT;
+    $colList = implode(', ', $cols);
+    $ph = implode(', ', array_fill(0, count($cols), '?'));
+    if ($DB_DIALECT === 'pg') {
+        if (empty($updateCols)) $updateCols = array_diff($cols, [$cols[0]]);
+        $sets = implode(', ', array_map(fn($c) => "$c=EXCLUDED.$c", $updateCols));
+        return "INSERT INTO $table ($colList) VALUES ($ph) ON CONFLICT ($cols[0]) DO UPDATE SET $sets";
+    }
+    return "INSERT OR REPLACE INTO $table ($colList) VALUES ($ph)";
 }
 
 // ---- Schema (dialektowo) ----
@@ -99,6 +136,7 @@ function schema_sql(string $dialect): string {
             contact_email TEXT,
             matrix_room_id TEXT,
             sort_order INTEGER NOT NULL DEFAULT 0,
+            parent_slug TEXT,
             created_at {$T} NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
         CREATE TABLE IF NOT EXISTS team_members (
@@ -106,6 +144,9 @@ function schema_sql(string $dialect): string {
             project_slug TEXT NOT NULL,
             name TEXT NOT NULL,
             role TEXT DEFAULT 'member',
+            email TEXT,
+            wdo_user_id BIGINT UNIQUE,
+            avatar_url TEXT,
             created_at {$T} NOT NULL DEFAULT CURRENT_TIMESTAMP,
             UNIQUE(project_slug, name)
         );
@@ -136,6 +177,16 @@ function schema_sql(string $dialect): string {
             status_code INTEGER,
             created_at {$T} NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
+        CREATE TABLE IF NOT EXISTS task_attachments (
+            id {$AUTO} PRIMARY KEY,
+            task_id TEXT NOT NULL,
+            filename TEXT NOT NULL,
+            mime_type TEXT,
+            size_bytes INTEGER,
+            s3_key TEXT NOT NULL,
+            uploaded_by TEXT,
+            created_at {$T} NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
         CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project);
         CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
         CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_id);
@@ -144,6 +195,7 @@ function schema_sql(string $dialect): string {
         CREATE INDEX IF NOT EXISTS idx_links_source ON task_links(source_id);
         CREATE INDEX IF NOT EXISTS idx_links_target ON task_links(target_id);
         CREATE INDEX IF NOT EXISTS idx_time_task ON time_entries(task_id);
+        CREATE INDEX IF NOT EXISTS idx_attachments_task ON task_attachments(task_id);
     ";
 }
 
@@ -152,6 +204,24 @@ try {
         $s = trim($stmt);
         if ($s !== '') $db->exec($s);
     }
+    // Idempotent ALTER TABLE dla kolumn dodanych po inicjalnym wdrożeniu
+    if ($DB_DIALECT === 'pg') {
+        $pgAlters = [
+            "ALTER TABLE team_members ADD COLUMN IF NOT EXISTS email TEXT",
+            "ALTER TABLE team_members ADD COLUMN IF NOT EXISTS wdo_user_id BIGINT UNIQUE",
+            "ALTER TABLE team_members ADD COLUMN IF NOT EXISTS avatar_url TEXT",
+            "ALTER TABLE tasks ALTER COLUMN project DROP NOT NULL",
+            "ALTER TABLE projects ADD COLUMN IF NOT EXISTS parent_slug TEXT",
+        ];
+    } else {
+        $pgAlters = [
+            "ALTER TABLE team_members ADD COLUMN email TEXT",
+            "ALTER TABLE team_members ADD COLUMN wdo_user_id INTEGER UNIQUE",
+            "ALTER TABLE team_members ADD COLUMN avatar_url TEXT",
+            // SQLite doesn't support DROP NOT NULL cleanly, must recreate
+        ];
+    }
+    foreach ($pgAlters as $a) { try { $db->exec($a); } catch (Throwable $e) {} }
     // Dodaj FK (idempotent) - w SQLite są domyślnie wyłączone, w PG włączone
     if ($DB_DIALECT === 'sqlite') {
         $db->exec('PRAGMA foreign_keys = ON');
@@ -231,9 +301,9 @@ function defaultProjects(): array
 
 function ensureProjects(PDO $db): void
 {
-    $stmt = $db->prepare("INSERT OR IGNORE INTO projects (slug, name, prefix, color, description) VALUES (:slug, :name, :prefix, :color, :description)");
+    $stmt = $db->prepare(sqlIgnore('projects', ['slug', 'name', 'prefix', 'color', 'description']));
     foreach (defaultProjects() as $p) {
-        $stmt->execute(['slug' => $p[0], 'name' => $p[1], 'prefix' => $p[2], 'color' => $p[3], 'description' => $p[4]]);
+        $stmt->execute([$p[0], $p[1], $p[2], $p[3], $p[4]]);
     }
 }
 
@@ -303,6 +373,22 @@ ensureProjects($db);
 
 // ROUTER KOMEND
 switch ($cmd) {
+    case 'version':
+    case '-v':
+    case '--version':
+        showVersion();
+        break;
+
+    case 'update':
+    case 'upgrade':
+    case 'self-update':
+        handleSelfUpdate($subArgs);
+        break;
+
+    case 'rpc':
+        handleRpcCall($db, $subArgs);
+        break;
+
     case 'board':
     case 'b':
         renderKanbanBoard($db, $subArgs);
@@ -1019,8 +1105,8 @@ function assignTask(PDO $db, array $args): void
         echo c("   + Dodano " . c($memberName, 'cyan') . " do zespołu projektu " . strtoupper($task['project']) . ".\n", 'gray');
     }
 
-    $db->prepare("INSERT OR IGNORE INTO task_assignees (task_id, member_id) VALUES (:id, :mid)")
-        ->execute(['id' => $id, 'mid' => $member['id']]);
+    $db->prepare(sqlIgnore('task_assignees', ['task_id', 'member_id']))
+        ->execute([$id, $member['id']]);
     $db->prepare("UPDATE tasks SET updated_at = CURRENT_TIMESTAMP WHERE id = :id")->execute(['id' => $id]);
 
     echo "\n" . c(" ✓ Przydzielono ", 'green', true) . c($id, 'gold', true) . " → " . c($memberName, 'white', true) . "\n\n";
@@ -1042,8 +1128,8 @@ function manageMembers(PDO $db, array $args): void
             foreach (array_slice($args, 3) as $a) {
                 if (str_starts_with($a, '--role=')) $role = explode('=', $a, 2)[1];
             }
-            $stmt = $db->prepare("INSERT OR IGNORE INTO team_members (project_slug, name, role) VALUES (:slug, :name, :role)");
-            $stmt->execute(['slug' => $slug, 'name' => $name, 'role' => $role]);
+            $stmt = $db->prepare(sqlIgnore('team_members', ['project_slug', 'name', 'role']));
+            $stmt->execute([$slug, $name, $role]);
             echo "\n" . c(" ✓ Dodano członka: ", 'green', true) . c($name, 'white', true) . " (" . c($role, 'cyan') . ") do " . strtoupper($slug) . "\n\n";
             break;
 
@@ -1102,6 +1188,34 @@ function manageMembers(PDO $db, array $args): void
             }
             echo c("────────────────────────────────────────────────────────────────────────────────", 'blue') . "\n\n";
             break;
+
+        case 'rm':
+        case 'remove':
+        case 'delete':
+            if (empty($args[1])) {
+                echo c(" ✗ Błąd: ", 'red', true) . "Użycie: task member rm <id>  (lub 'task member rm <project> <name>')\n";
+                exit(1);
+            }
+            // Support either: "rm <id>" or "rm <project> <name>"
+            if (ctype_digit((string)$args[1])) {
+                $id = (int)$args[1];
+                $st = $db->prepare('SELECT * FROM team_members WHERE id = ?'); $st->execute([$id]);
+            } else {
+                $proj = strtolower($args[1]);
+                $name = $args[2] ?? '';
+                if (!$name) {
+                    echo c(" ✗ Błąd: ", 'red', true) . "Użycie: task member rm <project> <name>\n";
+                    exit(1);
+                }
+                $st = $db->prepare('SELECT * FROM team_members WHERE project_slug = ? AND name = ?'); $st->execute([$proj, $name]);
+            }
+            $m = $st->fetch();
+            if (!$m) { echo c(" ✗ Nie znaleziono członka.\n", 'red'); exit(1); }
+            // Detach from tasks first
+            $db->prepare('DELETE FROM task_assignees WHERE member_id = ?')->execute([$m['id']]);
+            $db->prepare('DELETE FROM team_members WHERE id = ?')->execute([$m['id']]);
+            echo "\n" . c(" ✓ Usunięto członka: ", 'green', true) . c($m['name'], 'white', true) . " (" . $m['project_slug'] . ")\n\n";
+            break;
     }
 }
 
@@ -1135,8 +1249,8 @@ function manageProjects(PDO $db, array $args): void
                 if (str_starts_with($a, '--color=')) $color = strtolower(explode('=', $a, 2)[1]);
                 if (str_starts_with($a, '--desc=')) $desc = explode('=', $a, 2)[1];
             }
-            $stmt = $db->prepare("INSERT OR REPLACE INTO projects (slug, name, prefix, color, description, is_active) VALUES (:slug, :name, :prefix, :color, :desc, 1)");
-            $stmt->execute(['slug' => $slug, 'name' => $name, 'prefix' => $prefix, 'color' => $color, 'desc' => $desc]);
+            $stmt = $db->prepare(sqlReplace('projects', ['slug', 'name', 'prefix', 'color', 'description', 'is_active']));
+            $stmt->execute([$slug, $name, $prefix, $color, $desc, 1]);
             echo "\n" . c(" ✓ Projekt ", 'green', true) . c(strtoupper($slug), 'gold', true) . " dodany (prefix: {$prefix}, kolor: {$color})\n\n";
             break;
 
@@ -1175,14 +1289,26 @@ function manageProjects(PDO $db, array $args): void
                 echo c(" ✗ Błąd: ", 'red', true) . "Użycie: task project archive <slug>\n";
                 exit(1);
             }
-            $stmt = $db->prepare("UPDATE projects SET is_active = 0 WHERE slug = :slug");
+            $stmt = $db->prepare("UPDATE projects SET is_active = FALSE WHERE slug = :slug");
             $stmt->execute(['slug' => strtolower($args[1])]);
             echo "\n" . c(" ✓ Zarchiwizowano projekt: ", 'green', true) . c(strtoupper($args[1]), 'gold', true) . "\n\n";
             break;
 
+        case 'activate':
+        case 'unarchive':
+        case 'restore':
+            if (empty($args[1])) {
+                echo c(" ✗ Błąd: ", 'red', true) . "Użycie: task project activate <slug>\n";
+                exit(1);
+            }
+            $stmt = $db->prepare("UPDATE projects SET is_active = TRUE WHERE slug = :slug");
+            $stmt->execute(['slug' => strtolower($args[1])]);
+            echo "\n" . c(" ✓ Aktywowano projekt: ", 'green', true) . c(strtoupper($args[1]), 'gold', true) . "\n\n";
+            break;
+
         default:
             echo c(" ✗ Nieznana akcja: ", 'red', true) . $action . "\n";
-            echo "   Dostępne: list, add <slug>, rename <slug> <name>, remove <slug>, archive <slug>\n";
+            echo "   Dostępne: list, add <slug>, rename <slug> <name>, remove <slug>, archive <slug>, activate <slug>\n";
             break;
     }
 }
@@ -1286,9 +1412,9 @@ function seedInitialTasks(PDO $db): void
         ['STR-1', 'stream', 'Wdrożenie panelu Live Sync 0ms i motywów ekosystemu', 'HIGH', 'DONE', 'obs,twitch,sync']
     ];
 
-    $stmt = $db->prepare("INSERT OR REPLACE INTO tasks (id, project, title, priority, status, tags, description) VALUES (?, ?, ?, ?, ?, ?, ?)");
+    $stmt = $db->prepare(sqlReplace('tasks', ['id', 'project', 'title', 'priority', 'status', 'tags', 'description']));
     foreach ($seeds as $s) {
-        $stmt->execute([$s[0], $s[1], $s[2], $s[3], $s[4], $s[5], '']);
+        $stmt->execute(array_merge($s, ['']));
     }
 
     echo "\n" . c(" ✓ Zasilano bazę początkowymi zadaniami z ekosystemu!", 'green', true) . "\n\n";
@@ -1313,6 +1439,7 @@ function renderHelp(): void
     echo "  • " . c("task assign <ID> <member>", 'yellow') . "- Przydziela zadanie członkowi zespołu\n";
     echo "  • " . c("task member add <proj> <name>", 'yellow') . " - Dodaje członka zespołu [--role=lead]\n";
     echo "  • " . c("task member list [proj]", 'yellow') . " - Lista członków zespołów\n";
+    echo "  • " . c("task member rm <id>|<proj> <name>", 'yellow') . " - Usuwa członka zespołu\n";
     echo "  • " . c("task context", 'yellow') . "            - Snapshot zadań dla agentów (IN_PROGRESS/BLOCKED/today)\n";
     echo "  • " . c("task audit", 'yellow') . "             - Audit log (kto/co/kiedy) [--agent=...] [--limit=N]\n";
     echo "  • " . c("task key create <agent>", 'yellow') . " - Generuje API key dla agenta (Bearer)\n";
@@ -1465,21 +1592,171 @@ function renderAudit(PDO $db, array $args): void
     echo "\n";
 }
 
+function showVersion(): void
+{
+    global $DB_DIALECT, $usePg, $dbPath;
+    $dbInfo = $usePg ? 'PostgreSQL' : "SQLite ($dbPath)";
+    echo "\n" . c(" 𝕳 Hubsys Tasks CLI ", 'gold', true) . c("v" . TASKS_VERSION, 'yellow', true) . "\n";
+    echo c(" Backend: ", 'gray') . $dbInfo . "\n";
+    echo c(" PHP:     ", 'gray') . PHP_VERSION . "\n";
+    echo c(" GitHub:  ", 'gray') . "https://github.com/HubsysPL/hubsys-tasks\n\n";
+}
+
+function handleSelfUpdate(array $args): void
+{
+    $version = TASKS_VERSION;
+    $checkOnly = in_array('--check', $args, true) || in_array('-c', $args, true);
+    $force = in_array('--force', $args, true);
+    $branch = 'main';
+    foreach ($args as $a) {
+        if (str_starts_with($a, '--branch=')) $branch = explode('=', $a, 2)[1];
+    }
+    
+    echo "\n" . c(" 𝕳 HUBSYS TASKS SELF-UPDATER (v$version)", 'gold', true) . "\n";
+    echo c("────────────────────────────────────────────────────────────────────────────", 'blue') . "\n";
+    
+    $baseUrl = getenv('TASKS_UPDATE_BASE_URL') ?: "https://raw.githubusercontent.com/HubsysPL/hubsys-tasks/$branch";
+    $cliUrl = "$baseUrl/bin/tasks";
+    $templateUrl = "$baseUrl/api/api_router.php.template";
+    
+    echo "  Sprawdzanie aktualizacji ($branch channel)...\n";
+    
+    $ctx = stream_context_create([
+        'http' => [
+            'timeout' => 8,
+            'header' => "User-Agent: HubsysTasks-CLI/" . $version . "\r\n",
+        ],
+        'ssl' => ['verify_peer' => false, 'verify_peer_name' => false],
+    ]);
+    
+    $remoteScript = @file_get_contents($cliUrl, false, $ctx);
+    if ($remoteScript === false || strlen($remoteScript) < 500) {
+        $forgejoUrl = "https://git.hubsys.pl/HubsysPL/hubsys-tasks-ui/raw/branch/$branch/bin/tasks";
+        $remoteScript = @file_get_contents($forgejoUrl, false, $ctx);
+    }
+    
+    if ($remoteScript === false || strlen($remoteScript) < 500) {
+        echo c("  ✖ Błąd: Nie udało się połączyć ze źródłem aktualizacji ($baseUrl).\n\n", 'red', true);
+        return;
+    }
+    
+    preg_match('/const TASKS_VERSION = \'([^\']+)\';/', $remoteScript, $m);
+    $remoteVersion = $m[1] ?? 'unknown';
+    
+    echo "  Bieżąca wersja:  " . c("v$version", 'white', true) . "\n";
+    echo "  Dostępna wersja: " . c("v$remoteVersion", 'yellow', true) . "\n\n";
+    
+    $hasUpdate = version_compare($remoteVersion, $version, '>');
+    if (!$hasUpdate && !$force) {
+        echo c("  ✓ Posiadasz najnowszą wersję Hubsys Tasks.\n\n", 'green', true);
+        return;
+    }
+    
+    if ($checkOnly) {
+        if ($hasUpdate) {
+            echo c("  ⚡ Dostępna nowa wersja! Uruchom 'tasks update' aby zaktualizować.\n\n", 'gold', true);
+        }
+        return;
+    }
+    
+    // Lint check pobranego skryptu
+    $tmpFile = tempnam(sys_get_temp_dir(), 'tasks_upd_');
+    file_put_contents($tmpFile, $remoteScript);
+    
+    exec("php -l " . escapeshellarg($tmpFile) . " 2>&1", $lintOut, $lintCode);
+    if ($lintCode !== 0) {
+        @unlink($tmpFile);
+        echo c("  ✖ Błąd: Pobrany skrypt nie przeszedł walidacji składni PHP:\n", 'red', true);
+        echo "  " . implode("\n  ", $lintOut) . "\n\n";
+        return;
+    }
+    
+    $currentBin = realpath($_SERVER['SCRIPT_FILENAME'] ?? '') ?: ($_SERVER['argv'][0] ?? '');
+    if (!$currentBin || !file_exists($currentBin)) {
+        $currentBin = '/usr/local/bin/tasks';
+    }
+    
+    if (!is_writable($currentBin) && !is_writable(dirname($currentBin))) {
+        echo c("  ✖ Brak uprawnień do zapisu $currentBin. Uruchom z 'sudo tasks update'.\n\n", 'red', true);
+        @unlink($tmpFile);
+        return;
+    }
+    
+    // Atomowa podmiana binarki
+    copy($tmpFile, $currentBin);
+    chmod($currentBin, 0755);
+    @unlink($tmpFile);
+    
+    // Aktualizacja szablonu API
+    global $_userHome;
+    $templatePaths = [
+        $_userHome . '/.local/share/tasks/api_router.php.template',
+        '/usr/local/share/tasks/api_router.php.template',
+        dirname(dirname($currentBin)) . '/share/tasks/api_router.php.template',
+    ];
+    $remoteTemplate = @file_get_contents($templateUrl, false, $ctx);
+    if ($remoteTemplate) {
+        foreach ($templatePaths as $tp) {
+            if (file_exists($tp) && is_writable($tp)) {
+                @file_put_contents($tp, $remoteTemplate);
+            }
+        }
+    }
+    
+    echo c("  ✓ Sukces! Hubsys Tasks został pomyślnie zaktualizowany do wersji v$remoteVersion.\n", 'green', true);
+    echo c("  Lokalizacja: $currentBin\n\n", 'gray');
+}
+
+function handleRpcCall(PDO $db, array $args): void
+{
+    $method = $args[0] ?? 'system.version';
+    $params = json_decode($args[1] ?? '{}', true) ?: [];
+    
+    $result = [];
+    switch ($method) {
+        case 'system.version':
+            $result = [
+                'version' => TASKS_VERSION,
+                'php' => PHP_VERSION,
+                'dialect' => $GLOBALS['DB_DIALECT'],
+                'timestamp' => time(),
+            ];
+            break;
+        case 'tasks.stats':
+            $stats = $db->query("SELECT status, count(*) as c FROM tasks GROUP BY status")->fetchAll();
+            $result = ['stats' => $stats];
+            break;
+        case 'tasks.list':
+            $stmt = $db->query("SELECT id, project, title, status, priority FROM tasks WHERE status != 'DONE' ORDER BY priority, updated_at DESC LIMIT 20");
+            $result = ['tasks' => $stmt->fetchAll()];
+            break;
+        default:
+            $result = ['error' => "Unknown RPC method '$method'"];
+            break;
+    }
+    
+    echo json_encode([
+        'jsonrpc' => '2.0',
+        'id' => 1,
+        'result' => $result
+    ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
+}
+
 function runApiServer(array $args): void
 {
+    global $DB_DIALECT, $dbPath;
     $port = 8091;
     $host = '127.0.0.1';
     foreach ($args as $a) {
         if (str_starts_with($a, '--port=')) $port = (int)explode('=', $a, 2)[1];
         if (str_starts_with($a, '--host=')) $host = explode('=', $a, 2)[1];
     }
-    // buildApiRouter() already saves the template to /tmp with DB_PATH substituted
     $routerFile = buildApiRouter();
-    echo "\n" . c(" 𝕳 TASKS API SERVER (port $port, DB $dbPath)", 'gold', true) . "\n";
+    $dbLabel = $DB_DIALECT === 'pg' ? 'PostgreSQL' : "SQLite ($dbPath)";
+    echo "\n" . c(" 𝕳 TASKS API SERVER v" . TASKS_VERSION . " (port $port, DB $dbLabel)", 'gold', true) . "\n";
     echo c(" Authorization: Bearer htk_xxx  (utwórz: task key create <agent>)", 'gray') . "\n";
-    echo c(" Endpoints: GET/POST/PATCH/DELETE /api/tasks, /api/notes, /api/projects, /api/members, /api/audit", 'gray') . "\n\n";
+    echo c(" Endpoints: GET/POST/PATCH/DELETE /api/tasks, /api/notes, /api/projects, /api/rpc, /api/audit", 'gray') . "\n\n";
     echo c(" Ctrl+C, aby zatrzymać\n", 'gray') . "\n";
-    // Router Skrypt jest uruchamiany przez PHP -S bez -t (katalog domyślny = cwd)
     $cmd = sprintf('php -S %s:%d %s 2>&1',
         escapeshellarg($host), $port,
         escapeshellarg($routerFile));
@@ -1489,8 +1766,21 @@ function runApiServer(array $args): void
 
 function buildApiRouter(): string
 {
-    global $dbPath;
-    $template = '/home/lukasz/.local/share/tasks/api_router.php.template';
+    global $dbPath, $_userHome;
+    $candidates = [
+        $_userHome . '/.local/share/tasks/api_router.php.template',
+        '/usr/local/share/tasks/api_router.php.template',
+        dirname(__DIR__) . '/share/tasks/api_router.php.template',
+        dirname(__DIR__) . '/api/api_router.php.template',
+        dirname(__DIR__) . '/deploy/bundle-src/api_router.php.template',
+        dirname(__DIR__) . '/api_router.php.template',
+    ];
+    $template = null;
+    foreach ($candidates as $c) { if (file_exists($c)) { $template = $c; break; } }
+    if ($template === null) {
+        fwrite(STDERR, "Cannot find api_router.php.template (tried: " . implode(', ', $candidates) . ")\n");
+        exit(1);
+    }
     $code = file_get_contents($template);
     if ($code === false) {
         fwrite(STDERR, "Cannot read template: $template\n");

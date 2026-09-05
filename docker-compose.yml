@@ -1,0 +1,17 @@
+services:
+  tasks:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: hubsys-tasks:latest
+    container_name: hubsys-tasks
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      - PORT=8080
+      - TASKS_AUTH_DISABLED=false
+      # Set to true to bypass login gate in private homelab environments:
+      # - TASKS_AUTH_DISABLED=true
+    volumes:
+      - ./data:/data
