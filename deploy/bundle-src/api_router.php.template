@@ -4,9 +4,15 @@
 declare(strict_types=1);
 
 header('Content-Type: application/json');
-header('Access-Control-Allow-Origin: *');
-header('Access-Control-Allow-Headers: Authorization, Content-Type');
-header('Access-Control-Allow-Methods: GET, POST, PATCH, DELETE, OPTIONS');
+header('Vary: Origin');
+$allowedOrigins = array_values(array_filter(array_map('trim', explode(',', getenv('TASKS_ALLOWED_ORIGINS') ?: ''))));
+$requestOrigin = $_SERVER['HTTP_ORIGIN'] ?? '';
+$originAllowed = is_string($requestOrigin) && $requestOrigin !== '' && in_array($requestOrigin, $allowedOrigins, true);
+if ($originAllowed) {
+    header('Access-Control-Allow-Origin: '.$requestOrigin);
+    header('Access-Control-Allow-Headers: Authorization, Content-Type');
+    header('Access-Control-Allow-Methods: GET, POST, PATCH, DELETE, OPTIONS');
+}
 
 // ---- Backend: PostgreSQL (Supabase) lub SQLite (legacy) ----
 $pgDsn    = getenv('TASKS_DB_PG_DSN') ?: (getenv('PG_DSN') ?: '');
@@ -27,7 +33,10 @@ if ($DB_DIALECT === 'pg') {
     $db->exec('PRAGMA journal_mode=WAL;');
 }
 
-if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') { http_response_code(204); exit; }
+if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
+    if ($requestOrigin !== '' && ! $originAllowed) { http_response_code(403); exit; }
+    http_response_code(204); exit;
+}
 
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 $method = $_SERVER['REQUEST_METHOD'];
