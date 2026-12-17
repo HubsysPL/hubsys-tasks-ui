@@ -1,0 +1,55 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Check release tag
+        run: node -e "if (process.env.GITHUB_REF_NAME.replace(/^v/, '') !== require('./package.json').version) process.exit(1)"
+
+      - run: npm ci
+      - run: npm prune --omit=dev --ignore-scripts
+
+      - name: Build WebUI
+        run: npm run build
+
+      - name: Package homelab bundle
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          STAGE="$(mktemp -d)"
+          mkdir -p "$STAGE/tasks-ui"
+          cp -a dist "$STAGE/tasks-ui/dist"
+          for file in provision.sh api_router.php.template tasks; do
+            cp -a "deploy/bundle-src/$file" "$STAGE/tasks-ui/$file"
+          done
+          tar -czf "hubsys-tasks-v${VERSION}.tar.gz" -C "$STAGE" tasks-ui
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          NOTES=$(git log --pretty=format:"* %s" "$(git describe --tags --abbrev=0 2>/dev/null || echo "")".."$GITHUB_REF_NAME" 2>/dev/null || git log -1 --pretty=format:"* %s")
+          gh release create "$GITHUB_REF_NAME" "hubsys-tasks-v${VERSION}.tar.gz" \
+            --title "$GITHUB_REF_NAME" \
+            --notes "${NOTES}
+            
+            \`\`\`bash
+            tar -xzf hubsys-tasks-v${VERSION}.tar.gz
+            cd tasks-ui && sudo bash provision.sh
+            \`\`\`"
