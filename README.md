@@ -60,6 +60,28 @@
 
 ---
 
+## 🏠 Jedna instancja (CT200)
+
+Hubsys Tasks działa jako **jedna instancja** na CT200 (`192.168.100.50`):
+
+| Element | Gdzie |
+| :--- | :--- |
+| REST API (PHP router) | `https://tasks.hub.lan/api` — usługa `tasks-api` na porcie 8091 |
+| WebUI (React + Vite) | `https://tasks.hub.lan` — pliki statyczne serwowane przez Caddy |
+| PostgreSQL | `supabase-db` na CT200, port 5433 (kontener) / 5432 (pooler) |
+| CLI i MCP | łączą się wprost z tą bazą przez `~/.config/tasks/config.php` |
+
+Nie ma lokalnych kopii bazy ani drugiego API — CLI, MCP i przeglądarka widzą te same
+zadania. Szczegóły: `docs/` oraz `deploy/`.
+
+### Kopia zapasowa
+
+`tasks-pg-backup.timer` na CT200 zapisuje pełny dump PostgreSQL w
+`/var/backups/tasks-pg` (rotacja 30 plików). Druga kopia powstaje na hoście, który
+udostępnia `lerd-rustfs`: cykliczny `tasks-pg-backup-sync.timer` pobiera dump przez
+SSH i wysyła go do bucketu S3 `tasks-pg-backups`. Upload do S3 jest best-effort —
+kopia lokalna powstaje niezależnie od jego dostępności.
+
 ## 🚀 Quickstart
 
 Hubsys Tasks runs as a **single instance on CT200** (`192.168.100.50`):
