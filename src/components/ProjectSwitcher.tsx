@@ -92,29 +92,33 @@ export function ProjectSwitcher({ projects, current, onChange, backlogCount }: P
     <div ref={ref} className="relative">
       <button
         onClick={() => setOpen(!open)}
-        className={`flex items-center gap-2 input !py-1.5 !text-xs cursor-pointer min-w-[180px] ${
-          isActive ? curCls.active : ''
+        className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer transition-all ${
+          isActive
+            ? `${curCls.active} shadow-2xs`
+            : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
         }`}
         title="Przełącz projekt"
       >
-        <span className={`w-2 h-2 rounded-full ${curCls.dot}`} />
-        <span className="font-bold truncate max-w-[160px]">{cur.label}</span>
+        <span className={`w-2 h-2 rounded-full shrink-0 ${curCls.dot}`} />
+        <span className="font-bold truncate max-w-[140px] sm:max-w-[180px]">{cur.label}</span>
         {cur.total > 0 && (
-          <span className="text-[10px] font-mono opacity-70 ml-auto">{cur.done}/{cur.total}</span>
+          <span className="text-[10px] font-mono opacity-60 ml-0.5">{cur.done}/{cur.total}</span>
         )}
-        <span className="text-slate-400 ml-1">▾</span>
+        <svg className={`w-3 h-3 text-slate-400 transition-transform ml-0.5 ${open ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M19 9l-7 7-7-7" />
+        </svg>
       </button>
       {open && (
-        <div className="absolute top-full left-0 mt-1 bg-white border border-slate-200 rounded-lg shadow-lg z-50 min-w-[260px] max-h-[70vh] overflow-y-auto">
+        <div className="absolute top-full left-0 mt-1.5 bg-white border border-slate-200 rounded-2xl shadow-2xl z-50 min-w-[280px] max-h-[70vh] overflow-y-auto py-1 text-xs">
           <button
             onClick={() => { onChange(''); setOpen(false); }}
-            className={`w-full text-left px-3 py-2 hover:bg-slate-50 flex items-center justify-between gap-2 ${
-              current === '' ? 'bg-blue-50 text-blue-700' : 'text-slate-700'
+            className={`w-full text-left px-3.5 py-2 hover:bg-slate-50 flex items-center justify-between gap-2 transition-colors ${
+              current === '' ? 'bg-blue-50 text-blue-700 font-bold' : 'text-slate-700 font-medium'
             }`}
           >
             <span className="flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-slate-400" />
-              <span className="font-bold text-xs">Wszystkie projekty</span>
+              <span>Wszystkie projekty</span>
             </span>
             <span className="text-[10px] font-mono opacity-60">
               {projects.reduce((s, p) => s + (p.done_count ?? 0), 0)}/{projects.reduce((s, p) => s + (p.task_count ?? 0), 0)}
@@ -122,20 +126,20 @@ export function ProjectSwitcher({ projects, current, onChange, backlogCount }: P
           </button>
           <button
             onClick={() => { onChange('null'); setOpen(false); }}
-            className={`w-full text-left px-3 py-2 hover:bg-slate-50 flex items-center justify-between gap-2 border-t border-slate-100 ${
-              current === 'null' ? 'bg-amber-50 text-amber-700' : 'text-slate-700'
+            className={`w-full text-left px-3.5 py-2 hover:bg-slate-50 flex items-center justify-between gap-2 border-t border-slate-100 transition-colors ${
+              current === 'null' ? 'bg-amber-50 text-amber-700 font-bold' : 'text-slate-700 font-medium'
             }`}
-            title="Zadania bez przypisanego projektu (backlog/inbox) — PM przypisze do projektu"
+            title="Zadania bez przypisanego projektu (backlog/inbox)"
           >
             <span className="flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-amber-500" />
-              <span className="font-bold text-xs">📥 Backlog</span>
+              <span>📥 Backlog</span>
             </span>
             <span className="text-[10px] font-mono opacity-60">{backlogCount}</span>
           </button>
           {rootProjects.length > 0 && (
             <div className="border-t border-slate-100 mt-1 pt-1">
-              <div className="px-3 py-1 text-[10px] font-black uppercase tracking-widest text-slate-400">Projekty</div>
+              <div className="px-3.5 py-1 text-[10px] font-black uppercase tracking-widest text-slate-400">Projekty</div>
               {rootProjects.map(p => (
                 <div key={p.slug}>
                   {renderOption(p, 0)}

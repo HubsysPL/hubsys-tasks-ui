@@ -112,6 +112,7 @@ export const api = {
     matrix_room_id?: string;
     sort_order?: number;
     parent_slug?: string | null;
+    sprint_deadline?: string | null;
   }) =>
     req<{ data: Project }>(`/projects`, { method: 'POST', body: JSON.stringify(data) }).then(r => r.data),
 
@@ -129,6 +130,7 @@ export const api = {
     matrix_room_id?: string;
     sort_order?: number;
     parent_slug?: string | null;
+    sprint_deadline?: string | null;
   }>) =>
     req<{ data: Project }>(`/projects/${encodeURIComponent(slug)}`, { method: 'PATCH', body: JSON.stringify(data) }).then(r => r.data),
 
@@ -222,5 +224,21 @@ export const api = {
 
     delete: (id: number) =>
       req<{ ok: boolean }>(`/keys/${id}`, { method: 'DELETE' }),
+  },
+
+  shares: {
+    list: (projectSlug: string) =>
+      req<{ data: import('./types').ProjectShare[] }>(`/projects/${encodeURIComponent(projectSlug)}/shares`).then(r => r.data),
+
+    create: (projectSlug: string, data: { label?: string; expires_days?: number | null }) =>
+      req<{ data: import('./types').ProjectShare }>(`/projects/${encodeURIComponent(projectSlug)}/shares`, { method: 'POST', body: JSON.stringify(data) }).then(r => r.data),
+
+    delete: (projectSlug: string, shareId: string) =>
+      req<{ ok: boolean }>(`/projects/${encodeURIComponent(projectSlug)}/shares/${encodeURIComponent(shareId)}`, { method: 'DELETE' }),
+  },
+
+  public: {
+    getProject: (token: string) =>
+      req<{ data: import('./types').PublicProjectData }>(`/public/project/${encodeURIComponent(token)}`).then(r => r.data),
   },
 };

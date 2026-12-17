@@ -1,10 +1,10 @@
 import { useState, useEffect, useMemo } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Task, TaskNote, TaskStatus, TaskPriority, TeamMember, Project, STATUS_META, STATUS_ORDER, PRIORITY_META, TaskLink, LINK_TYPE_META } from '../types';
+import { Task, TaskNote, TaskStatus, TaskPriority, TeamMember, Project, STATUS_META, STATUS_ORDER, PRIORITY_META, TaskLink, LINK_TYPE_META, AuthUser } from '../types';
 import { api } from '../api';
 import { renderInlineMd } from './TaskCard';
-import { formatMemberName } from '../utils';
+import { formatMemberName, parseDeadline } from '../utils';
 
 interface Props {
   task: Task | null;
@@ -22,9 +22,10 @@ interface Props {
   members: TeamMember[];
   projects: Project[];
   defaultProject?: string;
+  currentUser?: AuthUser | null;
 }
 
-export function TaskModal({ task, isNew, defaultProject, onClose, onSave, onDelete, onAssign, onUnassign, onCreateSubtask, onLinkTask, onUnlinkTask, onLogTime, onGetTime, members, projects }: Props) {
+export function TaskModal({ task, isNew, defaultProject, onClose, onSave, onDelete, onAssign, onUnassign, onCreateSubtask, onLinkTask, onUnlinkTask, onLogTime, onGetTime, members, projects, currentUser }: Props) {
   const [form, setForm] = useState<Partial<Task>>({});
   const [notes, setNotes] = useState<TaskNote[]>([]);
   const [newNote, setNewNote] = useState('');
@@ -80,6 +81,9 @@ export function TaskModal({ task, isNew, defaultProject, onClose, onSave, onDele
             setSubtasks(full.subtasks || []);
             setLinksOut(full.links_out || []);
             setLinksIn(full.links_in || []);
+            if (full.assignees) {
+              setForm(prev => ({ ...prev, assignees: full.assignees, assignee: (full as any).assignee ?? prev.assignee }));
+            }
           })
           .catch(() => setNotes([]))
           .finally(() => setLoadingNotes(false));
@@ -334,9 +338,31 @@ export function TaskModal({ task, isNew, defaultProject, onClose, onSave, onDele
             <input className="input" value={form.tags || ''} onChange={e => set('tags', e.target.value)} placeholder="np. security,wdo" />
           </div>
 
-          <div>
-            <label className="label block mb-1">Estimate (minuty)</label>
-            <input className="input" type="number" min="0" value={form.estimate_min ?? ''} onChange={e => set('estimate_min', e.target.value ? Number(e.target.value) : null)} placeholder="np. 120" />
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="label block mb-1">Estimate (minuty)</label>
+              <input className="input" type="number" min="0" value={form.estimate_min ?? ''} onChange={e => set('estimate_min', e.target.value ? Number(e.target.value) : null)} placeholder="np. 120" />
+            </div>
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="label">Termin wykonania (Deadline)</label>
+                {form.due_date && (() => {
+                  const dl = parseDeadline(form.due_date);
+                  if (!dl) return null;
+                  return (
+                    <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${dl.isOverdue ? 'bg-rose-100 text-rose-800' : dl.isUrgent ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'}`}>
+                      {dl.label}
+                    </span>
+                  );
+                })()}
+              </div>
+              <input 
+                className="input" 
+                type="datetime-local" 
+                value={form.due_date ? form.due_date.substring(0, 16) : ''} 
+                onChange={e => set('due_date', e.target.value ? e.target.value : null)} 
+              />
+            </div>
           </div>
 
           {!isNew && task?.id && (
@@ -430,63 +456,105 @@ export function TaskModal({ task, isNew, defaultProject, onClose, onSave, onDele
             </div>
           )}
 
-          {!isNew && task?.id && (
-            <div>
-              <label className="label block mb-2">Przydzieleni ({task.assignees?.length || 0})</label>
-              <div className="flex gap-2 mb-3">
-                <select id="assignee-select" className="input" defaultValue="">
-                  <option value="" disabled>Wybierz członka zespołu...</option>
-                  {members
-                    .filter(m => m.project_slug === task.project || members.some(x => x.project_slug === task.project && x.id === m.id))
-                    .map(m => (
-                      <option key={m.id} value={m.name}>{formatMemberName(m.name)}{m.role !== 'member' ? ` (${m.role})` : ''}</option>
+          {!isNew && task?.id && (() => {
+            const currentUserName = currentUser ? formatMemberName(currentUser.name) : null;
+            const currentAssignees = form.assignees || task.assignees || [];
+            const isSelfAssigned = currentAssignees.some(a => formatMemberName(a.name) === currentUserName);
+
+            // Pobierz unikalnych członków: najpierw z projektu, a jeśli mało to ze wszystkich projektów
+            const availableMap = new Map<string, TeamMember>();
+            members.forEach(m => {
+              const clean = formatMemberName(m.name);
+              if (!availableMap.has(clean) || m.project_slug === task.project) {
+                availableMap.set(clean, m);
+              }
+            });
+            const candidateList = Array.from(availableMap.values()).sort((a, b) => {
+              if (a.project_slug === task.project && b.project_slug !== task.project) return -1;
+              if (a.project_slug !== task.project && b.project_slug === task.project) return 1;
+              return a.name.localeCompare(b.name);
+            });
+
+            return (
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="label mb-0">Przydzieleni ({currentAssignees.length})</label>
+                  {currentUser && !isSelfAssigned && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!task.id) return;
+                        const myName = currentUser.name || currentUserName;
+                        if (!myName) return;
+                        try {
+                          const updated = await onAssign(task.id, myName);
+                          setForm(prev => ({ ...prev, ...updated }));
+                        } catch (err: any) {
+                          alert('Błąd przydziału samego siebie: ' + err.message);
+                        }
+                      }}
+                      className="text-xs text-blue-600 hover:text-blue-800 font-bold flex items-center gap-1 hover:underline cursor-pointer"
+                    >
+                      <span>🙋 Przypisz mnie do zadania</span>
+                    </button>
+                  )}
+                </div>
+                <div className="flex gap-2 mb-3">
+                  <select id="assignee-select" className="input" defaultValue="">
+                    <option value="" disabled>Wybierz członka zespołu...</option>
+                    {currentUser && (
+                      <option value={currentUser.name}>
+                        ⭐ Przypisz do: {formatMemberName(currentUser.name)} (Ja)
+                      </option>
+                    )}
+                    {candidateList.map(m => (
+                      <option key={m.id} value={m.name}>
+                        {formatMemberName(m.name)} {m.project_slug !== task.project ? `[${m.project_slug.toUpperCase()}]` : ''} {m.role !== 'member' ? `(${m.role})` : ''}
+                      </option>
                     ))}
-                </select>
-                <button
-                  onClick={async () => {
-                    const sel = document.getElementById('assignee-select') as HTMLSelectElement | null;
-                    const name = sel?.value;
-                    if (!name || !task.id) return;
-                    try {
-                      const updated = await onAssign(task.id, name);
-                      sel.value = '';
-                      setForm(updated);
-                      const full = await api.getTask(task.id).catch(() => null);
-                      if (full) setForm(prev => ({ ...prev, assignees: full.assignees }));
-                    } catch (err: any) {
-                      alert('Błąd przydziału: ' + err.message);
-                    }
-                  }}
-                  className="btn-ghost shrink-0"
-                >Przydziel</button>
+                  </select>
+                  <button
+                    onClick={async () => {
+                      const sel = document.getElementById('assignee-select') as HTMLSelectElement | null;
+                      const name = sel?.value;
+                      if (!name || !task.id) return;
+                      try {
+                        const updated = await onAssign(task.id, name);
+                        sel.value = '';
+                        setForm(prev => ({ ...prev, ...updated }));
+                      } catch (err: any) {
+                        alert('Błąd przydziału: ' + err.message);
+                      }
+                    }}
+                    className="btn-ghost shrink-0"
+                  >Przydziel</button>
+                </div>
+                {currentAssignees.length > 0 ? (
+                  <ul className="space-y-1.5">
+                    {currentAssignees.map(a => (
+                      <li key={a.id} className="flex items-center justify-between gap-2 p-2 bg-blue-50 rounded-lg border border-blue-200">
+                        <span className="text-sm font-bold text-blue-800">👤 {formatMemberName(a.name)} {a.role !== 'member' && <span className="opacity-60 text-xs">({a.role})</span>}</span>
+                        <button
+                          onClick={async () => {
+                            if (!task.id) return;
+                            try {
+                              const updated = await onUnassign(task.id, a.id);
+                              setForm(prev => ({ ...prev, ...updated }));
+                            } catch (err: any) {
+                              alert('Błąd usuwania przydziału: ' + err.message);
+                            }
+                          }}
+                          className="text-slate-400 hover:text-rose-600 text-sm"
+                        >×</button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <div className="text-sm text-slate-400 italic">Brak przydzielonych osób</div>
+                )}
               </div>
-              {task.assignees && task.assignees.length > 0 ? (
-                <ul className="space-y-1.5">
-                  {task.assignees.map(a => (
-                    <li key={a.id} className="flex items-center justify-between gap-2 p-2 bg-blue-50 rounded-lg border border-blue-200">
-                      <span className="text-sm font-bold text-blue-800">👤 {formatMemberName(a.name)} {a.role !== 'member' && <span className="opacity-60 text-xs">({a.role})</span>}</span>
-                      <button
-                        onClick={async () => {
-                          if (!task.id) return;
-                          try {
-                            const updated = await onUnassign(task.id, a.id);
-                            setForm(updated);
-                            const full = await api.getTask(task.id).catch(() => null);
-                            if (full) setForm(prev => ({ ...prev, assignees: full.assignees }));
-                          } catch (err: any) {
-                            alert('Błąd usuwania przydziału: ' + err.message);
-                          }
-                        }}
-                        className="text-slate-400 hover:text-rose-600 text-sm"
-                      >×</button>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <div className="text-sm text-slate-400 italic">Brak przydzielonych osób</div>
-              )}
-            </div>
-          )}
+            );
+          })()}
 
           {!isNew && (
             <div>

@@ -1,5 +1,5 @@
 import { Task, Project, PRIORITY_META, getColorClasses } from '../types';
-import { formatMemberName } from '../utils';
+import { formatMemberName, parseDeadline } from '../utils';
 
 // Inline markdown dla tytulow (bezpieczny: najpierw escape)
 export function renderInlineMd(text?: string): string {
@@ -90,6 +90,20 @@ export function TaskCard({ task, projects, onClick, onDragStart, onDragEnd, isDr
               📎 {attCount}
             </span>
           )}
+          {task.due_date && (() => {
+            const dl = parseDeadline(task.due_date);
+            if (!dl) return null;
+            const badgeCls = dl.isOverdue 
+              ? 'bg-rose-100 text-rose-800 border-rose-300 font-bold animate-pulse'
+              : dl.isUrgent
+              ? 'bg-amber-100 text-amber-800 border-amber-300 font-bold'
+              : 'bg-indigo-50 text-indigo-700 border-indigo-200';
+            return (
+              <span className={`badge ${badgeCls}`} title={`Termin: ${dl.formattedDate} (${dl.label})`}>
+                📅 {dl.label}
+              </span>
+            );
+          })()}
           {tags.length > 0 && tags.slice(0, 2).map(t => (
             <span key={t} className="badge bg-slate-50 text-slate-500 border border-slate-200">#{t}</span>
           ))}

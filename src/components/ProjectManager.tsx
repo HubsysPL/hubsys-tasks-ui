@@ -6,6 +6,7 @@ interface Props {
   onCreate: (data: Parameters<typeof import('../api').api.createProject>[0]) => Promise<unknown>;
   onUpdate: (slug: string, data: Parameters<typeof import('../api').api.updateProject>[1]) => Promise<unknown>;
   onDelete: (slug: string) => Promise<unknown>;
+  onShare?: (project: Project) => void;
   onClose: () => void;
 }
 
@@ -25,7 +26,7 @@ const STATUSES: { value: ProjectStatus; label: string }[] = [
   { value: 'archived', label: 'Zarchiwizowany' },
 ];
 
-export function ProjectManager({ projects, onCreate, onUpdate, onDelete, onClose }: Props) {
+export function ProjectManager({ projects, onCreate, onUpdate, onDelete, onShare, onClose }: Props) {
   const [editing, setEditing] = useState<Project | null>(null);
   const [isNew, setIsNew] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -81,6 +82,7 @@ export function ProjectManager({ projects, onCreate, onUpdate, onDelete, onClose
           contact_email: form.contact_email || undefined,
           matrix_room_id: form.matrix_room_id || undefined,
           sort_order: form.sort_order || 0,
+          sprint_deadline: form.sprint_deadline || undefined,
         });
         closeForm();
       } else if (editing) {
@@ -98,6 +100,7 @@ export function ProjectManager({ projects, onCreate, onUpdate, onDelete, onClose
           matrix_room_id: form.matrix_room_id || '',
           sort_order: form.sort_order,
           parent_slug: form.parent_slug || null,
+          sprint_deadline: form.sprint_deadline || null,
         });
         closeForm();
       }
@@ -257,6 +260,15 @@ export function ProjectManager({ projects, onCreate, onUpdate, onDelete, onClose
                   ))}
                 </select>
               </div>
+              <div className="col-span-2">
+                <label className="label">Deadline Sprintu / Projektu</label>
+                <input 
+                  type="datetime-local" 
+                  value={form.sprint_deadline ? form.sprint_deadline.substring(0, 16) : ''} 
+                  onChange={e => setForm(f => ({ ...f, sprint_deadline: e.target.value || null }))} 
+                  className="input" 
+                />
+              </div>
               <div className="col-span-2 flex items-center gap-3">
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input type="checkbox" checked={form.is_active !== false} onChange={e => setForm(f => ({ ...f, is_active: e.target.checked }))} className="w-4 h-4" />
@@ -327,7 +339,16 @@ export function ProjectManager({ projects, onCreate, onUpdate, onDelete, onClose
                             <span className="text-xs font-mono w-10">{pct}%</span>
                           </div>
                         </td>
-                        <td className="py-2.5 text-right">
+                        <td className="py-2.5 text-right whitespace-nowrap">
+                          {onShare && !isArchived && (
+                            <button
+                              onClick={() => onShare(p)}
+                              className="text-indigo-600 hover:text-indigo-800 text-xs font-bold mr-3"
+                              title="Udostępnij projekt klientowi"
+                            >
+                              🔗 Udostępnij
+                            </button>
+                          )}
                           <button onClick={() => startEdit(p)} className="text-blue-600 hover:text-blue-800 text-xs font-bold mr-3">Edytuj</button>
                           {isArchived ? (
                             <button

@@ -26,10 +26,12 @@ export interface Task {
   branch: string | null;
   parent_id?: string | null;
   estimate_min?: number | null;
+  due_date?: string | null;
   created_at: string;
   updated_at: string;
   completed_at: string | null;
   notes?: TaskNote[];
+  assignee?: string | null;
   assignees?: Assignee[];
   subtasks?: Task[];
   links_out?: TaskLink[];
@@ -75,6 +77,7 @@ export interface Project {
   matrix_room_id?: string | null;
   sort_order?: number;
   parent_slug?: string | null; // pod-projekt: parent project
+  sprint_deadline?: string | null;
   task_count: number;
   done_count: number;
 }
@@ -179,14 +182,57 @@ export function getColorClasses(color: string | null | undefined): { active: str
   return COLOR_CLASSES[color || 'slate'] || FALLBACK_COLOR;
 }
 
-// Legacy: stary system mapowania slug → klasa. Zachowany dla kompatybilności z App.tsx.
-// Nowy system to getColorClasses(p.color) — używany w TaskCard i ProjectManager.
-export const PROJECT_COLORS: Record<string, string> = {
-  hubsys: 'bg-blue-100 text-blue-700 border-blue-200',
-  nexa: 'bg-emerald-100 text-emerald-700 border-emerald-200',
-  offerino: 'bg-amber-100 text-amber-700 border-amber-200',
-  portal: 'bg-violet-100 text-violet-700 border-violet-200',
-  stream: 'bg-rose-100 text-rose-700 border-rose-200',
-  infra: 'bg-slate-200 text-slate-700 border-slate-300',
-  flow: 'bg-cyan-100 text-cyan-700 border-cyan-200',
-};
+export interface ProjectShare {
+  id: string;
+  project_slug: string;
+  token: string;
+  label: string | null;
+  created_by: string;
+  is_active: boolean;
+  expires_at: string | null;
+  created_at: string;
+  is_expired?: boolean;
+}
+
+export interface PublicTask {
+  id: string;
+  title: string;
+  description: string | null;
+  status: TaskStatus;
+  priority: TaskPriority;
+  estimate_min: number | null;
+  created_at: string;
+  updated_at: string;
+  completed_at: string | null;
+}
+
+export interface PublicProjectSummary {
+  total: number;
+  done: number;
+  in_progress: number;
+  review: number;
+  todo: number;
+  blocked: number;
+  percent: number;
+  total_estimate_hours: number;
+}
+
+export interface PublicProjectData {
+  share: {
+    label: string;
+    created_at: string;
+    expires_at: string | null;
+  };
+  project: {
+    slug: string;
+    name: string;
+    prefix: string;
+    description: string | null;
+    color: string;
+    status: string;
+    logo_url?: string | null;
+    website?: string | null;
+  };
+  summary: PublicProjectSummary;
+  tasks: PublicTask[];
+}
