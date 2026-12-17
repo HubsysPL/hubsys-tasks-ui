@@ -297,7 +297,7 @@ function generate_id($db, $prefix) {
     return $prefix . '-' . ($max + 1);
 }
 
-const TASKS_VERSION = '1.1.0';
+const TASKS_VERSION = '1.1.1';
 
 function clean_member_name(?string $name): string {
     if (!$name) return '';
@@ -326,7 +326,7 @@ function get_system_telemetry($db): array {
 
 function check_system_update(): array {
     $branch = getenv('TASKS_UPDATE_BRANCH') ?: 'main';
-    $baseUrl = getenv('TASKS_UPDATE_BASE_URL') ?: "https://raw.githubusercontent.com/HubsysPL/hubsys-tasks/$branch";
+    $baseUrl = getenv('TASKS_UPDATE_BASE_URL') ?: "https://raw.githubusercontent.com/HubsysPL/hubsys-tasks-ui/$branch";
     $url = "$baseUrl/api/api_router.php.template";
     
     $ctx = stream_context_create([

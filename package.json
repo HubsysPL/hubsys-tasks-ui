@@ -1,6 +1,6 @@
 {
   "name": "hubsys-tasks-ui",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "WebUI Kanban dla Hubsys Task Managera — API PHP + PostgreSQL (CT200)",
   "private": true,
   "type": "module",

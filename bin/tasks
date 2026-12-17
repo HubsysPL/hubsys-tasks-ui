@@ -8,7 +8,7 @@
 
 declare(strict_types=1);
 
-const TASKS_VERSION = '1.1.0';
+const TASKS_VERSION = '1.1.1';
 
 // ---- Backend selection: PostgreSQL (Supabase) lub SQLite (fallback) ----
 // Config file fallback: ~/.config/tasks/config.php (dla kontenerów gdzie env nie przechodzi)
@@ -1645,7 +1645,7 @@ function handleSelfUpdate(array $args): void
     echo "\n" . c(" 𝕳 HUBSYS TASKS SELF-UPDATER (v$version)", 'gold', true) . "\n";
     echo c("────────────────────────────────────────────────────────────────────────────", 'blue') . "\n";
     
-    $baseUrl = getenv('TASKS_UPDATE_BASE_URL') ?: "https://raw.githubusercontent.com/HubsysPL/hubsys-tasks/$branch";
+    $baseUrl = getenv('TASKS_UPDATE_BASE_URL') ?: "https://raw.githubusercontent.com/HubsysPL/hubsys-tasks-ui/$branch";
     $cliUrl = "$baseUrl/bin/tasks";
     $templateUrl = "$baseUrl/api/api_router.php.template";
     
