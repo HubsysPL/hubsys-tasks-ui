@@ -74,6 +74,20 @@ Hubsys Tasks działa jako **jedna instancja** na CT200 (`192.168.100.50`):
 Nie ma lokalnych kopii bazy ani drugiego API — CLI, MCP i przeglądarka widzą te same
 zadania. Szczegóły: `docs/` oraz `deploy/`.
 
+### Release na GitHubie
+
+Release powstaje automatycznie po wypchnięciu taga `v*` (workflow `Release` buduje
+WebUI i pakuje bundle homelab `hubsys-tasks-v<wersja>.tar.gz`).
+
+Jeśli w repo nie są włączone Actions (**Settings → Actions → General → Enable
+Actions**), release można odpalić ręcznie: zakładka **Actions → Release → Run
+workflow**, pole `tag` = np. `v1.1.3`.
+
+```sh
+tar -xzf hubsys-tasks-v1.1.3.tar.gz
+cd tasks-ui && sudo bash provision.sh
+```
+
 ### Kopia zapasowa
 
 `tasks-pg-backup.timer` na CT200 zapisuje pełny dump PostgreSQL w
