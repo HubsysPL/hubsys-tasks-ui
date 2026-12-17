@@ -1,10 +1,9 @@
 # 𝕳 Hubsys Tasks
 
 > **Ultra-fast, Agent-First Task Manager & Kanban for AI-Assisted Software Engineering Teams**  
-> *CLI • WebUI • MCP • PostgreSQL • SQLite • Self-Hosted in 30 seconds*
+> *CLI • WebUI • MCP • PostgreSQL • Single instance on CT200*
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Docker Ready](https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
 [![Stack](https://img.shields.io/badge/Stack-React_18_%7C_PHP_8.3_%7C_Caddy-6366f1)](#architecture)
 
 ---
@@ -15,7 +14,7 @@
 - ⚡ **Zero-Lag & Minimal Footprint**: Single-file PHP API router delivering sub-millisecond response times paired with a snappy React 18 + Tailwind Kanban board.
 - 🔄 **Bidirectional CLI ↔ WebUI Sync**: Any action taken in your terminal (`tasks add "..."`, `tasks done <ID>`) is instantly mirrored on the Kanban board and vice versa.
 - 🔌 **Model Context Protocol (MCP)**: First-class MCP toolset for Claude Desktop, Cursor, and agent sidecars.
-- 🗄️ **Zero-Config Storage**: Runs out of the box on embedded SQLite (`tasks.db`) or scales to high-concurrency PostgreSQL.
+- 🗄️ **Single Source of Truth**: One PostgreSQL instance on CT200 (`192.168.100.50:5433`) serves the CLI, the WebUI and the MCP server.
 - 🛡️ **Flexible Security**: Supports Bearer API keys (`htk_...`), OAuth 2.0 / IdP authentication, or open homelab mode.
 
 ---
@@ -49,33 +48,41 @@
       │                  `api/api_router.php.template`                      │
       └──────────────────────────────────┬──────────────────────────────────┘
                                          │
-                       ┌─────────────────┴─────────────────┐
-                       ▼                                   ▼
-            ┌─────────────────────┐             ┌─────────────────────┐
-            │     PostgreSQL      │     OR      │       SQLite        │
-            │   (High Concurrency)│             │    (Zero Config)    │
-            └─────────────────────┘             └─────────────────────┘
+                        ┌─────────────────┴─────────────────┐
+                        ▼                                   ▼
+             ┌─────────────────────┐             ┌─────────────────────┐
+             │     PostgreSQL      │             │       SQLite        │
+             │  (CT200 — jedyna    │             │  (tylko testy CLI)  │
+             │     instancja)      │             │                    │
+             └─────────────────────┘             └─────────────────────┘
+
 ```
 
 ---
 
-## 🚀 Quickstart with Docker
+## 🚀 Quickstart
 
-Launch the complete Tasks stack (WebUI + API + SQLite) with a single command:
+Hubsys Tasks runs as a **single instance on CT200** (`192.168.100.50`):
 
 ```bash
 # 1. Clone repository
-git clone https://github.com/HubsysPL/hubsys-tasks.git
-cd hubsys-tasks
+git clone https://github.com/HubsysPL/hubsys-tasks-ui.git
+cd hubsys-tasks-ui
 
-# 2. Start container
-docker compose up -d
+# 2. Point the CLI at the CT200 database (single source of truth)
+mkdir -p ~/.config/tasks
+cat > ~/.config/tasks/config.php <<'PHP'
+<?php
+putenv('TASKS_DB_PG_DSN=pgsql:host=192.168.100.50;port=5433;dbname=postgres');
+putenv('TASKS_DB_PG_USER=postgres');
+putenv('TASKS_DB_PG_PASSWORD=<password>');
+PHP
 
-# 3. Open in your browser
-# WebUI is live at: http://localhost:8080
+# 3. Verify
+./bin/tasks list
 ```
 
-> **Tip (Homelab Mode):** Set `TASKS_AUTH_DISABLED=true` in `docker-compose.yml` or `.env` to bypass login gates on private local networks.
+The WebUI is served by Caddy on CT200 at `https://tasks.hub.lan`, the REST API at `https://tasks.hub.lan/api`.
 
 ---
 
@@ -162,9 +169,10 @@ When running AI coding assistants (Claude Code, Antigravity, Cursor Composer, Ai
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `PORT` | `8080` | Port exposed by Caddy web server |
-| `TASKS_DB` | `/data/tasks.db` | Path to SQLite database file |
-| `TASKS_DB_PG_DSN` | *(empty)* | PostgreSQL PDO DSN (e.g. `pgsql:host=db;port=5432;dbname=tasks`) |
+| `PORT` | `8091` | Port the PHP API router listens on (behind Caddy) |
+| `TASKS_DB` | *(unset)* | Path to a SQLite file — only for throwaway CLI tests |
+| `TASKS_DB_PG_DSN` | *(unset)* | PostgreSQL PDO DSN (CT200: `pgsql:host=192.168.100.50;port=5433;dbname=postgres`) |
+| `TASKS_ATTACHMENTS_DIR` | `/var/lib/tasks-api/attachments` | Writable directory for task attachments |
 | `TASKS_DB_PG_USER`| *(empty)* | PostgreSQL user |
 | `TASKS_DB_PG_PASSWORD` | *(empty)* | PostgreSQL password |
 | `TASKS_AUTH_DISABLED` | `false` | Set to `true` to disable auth gate for local homelabs |
@@ -178,12 +186,14 @@ When running AI coding assistants (Claude Code, Antigravity, Cursor Composer, Ai
 # Install frontend dependencies
 npm install
 
-# Run frontend in development mode
-npm run dev
+# Build the WebUI bundle
+npm run build
 
-# Run CLI against local test database
-TASKS_DB=./data/tasks.db ./bin/tasks list
+# Point the CLI at the CT200 instance (no local copies!)
+./bin/tasks list
 ```
+
+> There is no second local instance: the CLI, the MCP server and the WebUI all talk to the PostgreSQL on CT200.
 
 ---
 

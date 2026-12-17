@@ -25,12 +25,61 @@ if ($DB_DIALECT === 'pg') {
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
     ]);
+    ensure_attachments_table($db);
 } else {
     $dbPath = getenv('TASKS_DB') ?: '{{DB_PATH}}';
     $db = new PDO("sqlite:$dbPath");
     $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     $db->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
     $db->exec('PRAGMA journal_mode=WAL;');
+}
+
+// ---- Attachment storage (lokalny dysk; `s3_key` pozostaje nazwą pliku w DB) ----
+// Katalog musi być zapisywalny przez serwis: przy ProtectSystem=strict /opt jest tylko do odczytu.
+$ATTACHMENTS_DIR = getenv('TASKS_ATTACHMENTS_DIR') ?: '';
+if ($ATTACHMENTS_DIR === '') {
+    foreach (['/var/lib/tasks-api/attachments', '/opt/hubsys-tasks/attachments'] as $candidate) {
+        if (is_dir($candidate) && is_writable($candidate)) { $ATTACHMENTS_DIR = $candidate; break; }
+    }
+    if ($ATTACHMENTS_DIR === '') $ATTACHMENTS_DIR = '/var/lib/tasks-api/attachments';
+}
+if (!is_dir($ATTACHMENTS_DIR)) @mkdir($ATTACHMENTS_DIR, 0700, true);
+function attachment_path(string $key): string {
+    global $ATTACHMENTS_DIR;
+    return $ATTACHMENTS_DIR . '/' . $key;
+}
+function s3_put(string $key, string $body): bool {
+    $path = attachment_path($key);
+    $dir = dirname($path);
+    if (!is_dir($dir) && !@mkdir($dir, 0700, true)) return false;
+    return file_put_contents($path, $body, LOCK_EX) !== false;
+}
+function s3_get(string $key): ?string {
+    $path = attachment_path($key);
+    if (!is_file($path) || !is_readable($path)) return null;
+    $body = file_get_contents($path);
+    return $body === false ? null : $body;
+}
+function s3_delete(string $key): bool {
+    $path = attachment_path($key);
+    return is_file($path) ? @unlink($path) : true;
+}
+function safe_attachment_name(string $name): string {
+    $name = basename(str_replace('\\', '/', $name));
+    $name = preg_replace('/[^A-Za-z0-9._-]+/', '_', $name) ?: 'attachment';
+    return substr($name, 0, 180) ?: 'attachment';
+}
+function ensure_attachments_table($db): void {
+    $db->exec("CREATE TABLE IF NOT EXISTS task_attachments (
+        id SERIAL PRIMARY KEY,
+        task_id TEXT NOT NULL,
+        filename TEXT NOT NULL,
+        mime_type TEXT,
+        size_bytes INTEGER,
+        s3_key TEXT NOT NULL,
+        uploaded_by TEXT,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+    )");
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
@@ -200,7 +249,7 @@ if (!$agent && (getenv('TASKS_AUTH_DISABLED') === 'true' || getenv('TASKS_AUTH_D
 }
 
 $publicPaths = ['/api/health', '/api/openapi.json', '/api/auth/login', '/api/auth/callback', '/api/auth/me', '/api/auth/logout', '/api/bots', '/api/bots/avatar'];
-if (!$agent && !in_array($path, $publicPaths, true) && strpos($path, '/api/bots/') !== 0) {
+if (!$agent && !in_array($path, $publicPaths, true) && strpos($path, '/api/bots/') !== 0 && strpos($path, '/api/public/') !== 0) {
     audit_log($db, 'unauthorized', null, $method, $path, null, null, $ip, 401);
     http_response_code(401);
     echo json_encode(['error' => 'unauthorized', 'message' => 'Bearer htk_... or OAuth session required']);
@@ -523,14 +572,14 @@ if ($path === '/api/tasks' && $method === 'GET') {
         $where[] = '(title LIKE ? OR description LIKE ?)';
         $params[] = '%' . $_GET['q'] . '%'; $params[] = '%' . $_GET['q'] . '%';
     }
-    $sql = 'SELECT * FROM tasks';
+    $sql = 'SELECT t.*, (SELECT COUNT(*) FROM task_attachments a WHERE a.task_id = t.id) AS attachments_count FROM tasks t';
     if ($where) $sql .= ' WHERE ' . implode(' AND ', $where);
     $sql .= " ORDER BY CASE status WHEN 'IN_PROGRESS' THEN 1 WHEN 'BLOCKED' THEN 2 WHEN 'TODO' THEN 3 ELSE 4 END, id";
     $stmt = $db->prepare($sql); $stmt->execute($params);
     json_out(['data' => $stmt->fetchAll()]);
 }
 
-if (preg_match('#^/api/tasks/(.+)$#', $path, $m) && $method === 'GET') {
+if (preg_match('#^/api/tasks/([A-Za-z0-9_-]+)$#', $path, $m) && $method === 'GET') {
     $id = $m[1];
     $stmt = $db->prepare('SELECT * FROM tasks WHERE id = ?'); $stmt->execute([$id]);
     $task = $stmt->fetch();
@@ -538,11 +587,16 @@ if (preg_match('#^/api/tasks/(.+)$#', $path, $m) && $method === 'GET') {
     $notes = $db->prepare('SELECT * FROM task_notes WHERE task_id = ? ORDER BY created_at'); $notes->execute([$id]);
     $idEsc = addslashes($id);
     $assignees = $db->query("SELECT m.* FROM team_members m JOIN task_assignees a ON a.member_id = m.id WHERE a.task_id = '$idEsc'")->fetchAll();
+    foreach ($assignees as &$ass) {
+        $ass['name'] = clean_member_name($ass['name']);
+    }
     $subs = $db->prepare("SELECT id, title, status, priority, parent_id, estimate_min FROM tasks WHERE parent_id = ? ORDER BY created_at"); $subs->execute([$id]);
     $lkSrc = $db->prepare("SELECT tl.link_type, t.id, t.title, t.status FROM task_links tl JOIN tasks t ON t.id=tl.target_id WHERE tl.source_id = ?"); $lkSrc->execute([$id]);
     $lkTgt = $db->prepare("SELECT tl.link_type, t.id, t.title, t.status FROM task_links tl JOIN tasks t ON t.id=tl.source_id WHERE tl.target_id = ?"); $lkTgt->execute([$id]);
     $tLog = $db->prepare("SELECT COALESCE(SUM(minutes),0) AS logged, COUNT(*) AS entries FROM time_entries WHERE task_id = ?"); $tLog->execute([$id]);
     $time = $tLog->fetch();
+    $aCount = $db->prepare('SELECT COUNT(*) FROM task_attachments WHERE task_id = ?'); $aCount->execute([$id]);
+    $task['attachments_count'] = (int)$aCount->fetchColumn();
     json_out(['data' => [
         'task' => $task,
         'notes' => $notes->fetchAll(),
@@ -565,8 +619,8 @@ if ($path === '/api/tasks' && $method === 'POST') {
         $p = $db->prepare('SELECT id FROM tasks WHERE id = ?'); $p->execute([$body['parent_id']]);
         if (!$p->fetch()) json_out(['error' => 'parent not found'], 400);
     }
-    $db->prepare('INSERT INTO tasks (id, project, title, description, priority, tags, branch, parent_id, estimate_min, agent_name, assignee) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        ->execute([$id, $project, $title, $body['description'] ?? null, $body['priority'] ?? 'MEDIUM', $body['tags'] ?? null, $body['branch'] ?? null, $body['parent_id'] ?? null, $body['estimate_min'] ?? null, $agent, $body['assignee'] ?? null]);
+    $db->prepare('INSERT INTO tasks (id, project, title, description, priority, tags, branch, parent_id, estimate_min, due_date, agent_name, assignee) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        ->execute([$id, $project, $title, $body['description'] ?? null, $body['priority'] ?? 'MEDIUM', $body['tags'] ?? null, $body['branch'] ?? null, $body['parent_id'] ?? null, $body['estimate_min'] ?? null, $body['due_date'] ?? null, $agent, $body['assignee'] ?? null]);
     $stmt = $db->prepare('SELECT * FROM tasks WHERE id = ?'); $stmt->execute([$id]);
     $new = $stmt->fetch();
     // Powiadomienia: nowy task → assignee (jeśli jest), inaczej pomijamy
@@ -576,13 +630,13 @@ if ($path === '/api/tasks' && $method === 'POST') {
     json_out(['data' => $new], 201, ['action' => 'create_task', 'target_id' => $id, 'after' => $new]);
 }
 
-if (preg_match('#^/api/tasks/(.+)$#', $path, $m) && $method === 'PATCH') {
+if (preg_match('#^/api/tasks/([A-Za-z0-9_-]+)$#', $path, $m) && $method === 'PATCH') {
     $id = $m[1]; $body = json_decode(file_get_contents('php://input'), true) ?? [];
     $stmt = $db->prepare('SELECT * FROM tasks WHERE id = ?'); $stmt->execute([$id]);
     $before = $stmt->fetch();
     if (!$before) json_out(['error' => 'not found'], 404);
     $updates = []; $params = [];
-    foreach (['title', 'description', 'project', 'status', 'priority', 'tags', 'branch', 'parent_id', 'estimate_min', 'assignee'] as $f) {
+    foreach (['title', 'description', 'project', 'status', 'priority', 'tags', 'branch', 'parent_id', 'estimate_min', 'due_date', 'assignee'] as $f) {
         if (array_key_exists($f, $body)) { $updates[] = "$f = ?"; $params[] = $body[$f]; }
     }
     if (isset($body['status']) && $body['status'] === 'DONE') {
@@ -607,7 +661,93 @@ if (preg_match('#^/api/tasks/(.+)$#', $path, $m) && $method === 'PATCH') {
 json_out(['data' => $after], 200, ['action' => 'update_task', 'target_id' => $id, 'before' => $before, 'after' => $after]);
 }
 
-if (preg_match('#^/api/tasks/(.+)$#', $path, $m) && $method === 'DELETE') {
+// POST /api/tasks/:id/assign — przydziel członka do zadania (HUB-225)
+if (preg_match('#^/api/tasks/([^/]+)/assign$#', $path, $m) && $method === 'POST') {
+    $id = $m[1];
+    $body = json_decode(file_get_contents('php://input'), true) ?? [];
+    $memberName = trim($body['member'] ?? '');
+    if (!$memberName) json_out(['error' => 'member required'], 400);
+
+    $stmt = $db->prepare('SELECT * FROM tasks WHERE id = ?');
+    $stmt->execute([$id]);
+    $task = $stmt->fetch();
+    if (!$task) json_out(['error' => 'task not found'], 404);
+
+    $taskProject = $task['project'] ?: 'hubsys';
+
+    // Znajdź członka zespołu w projekcie zadania lub w dowolnym projekcie (globalny członek)
+    $mStmt = $db->prepare('SELECT id, name, role FROM team_members WHERE project_slug = ? AND name = ?');
+    $mStmt->execute([$taskProject, $memberName]);
+    $member = $mStmt->fetch();
+
+    if (!$member) {
+        $anyStmt = $db->prepare('SELECT id, name, role, email, wdo_user_id, avatar_url FROM team_members WHERE name = ? ORDER BY id ASC LIMIT 1');
+        $anyStmt->execute([$memberName]);
+        $existing = $anyStmt->fetch();
+
+        if ($existing) {
+            $memberId = (int)$existing['id'];
+        } else {
+            $ins = $db->prepare('INSERT INTO team_members (project_slug, name, role) VALUES (?, ?, ?)');
+            $ins->execute([$taskProject, $memberName, 'member']);
+            $memberId = (int)$db->lastInsertId();
+        }
+    } else {
+        $memberId = (int)$member['id'];
+    }
+
+    if ($DB_DIALECT === 'pg') {
+        $db->prepare('INSERT INTO task_assignees (task_id, member_id) VALUES (?, ?) ON CONFLICT DO NOTHING')->execute([$id, $memberId]);
+    } else {
+        $db->prepare('INSERT OR IGNORE INTO task_assignees (task_id, member_id) VALUES (?, ?)')->execute([$id, $memberId]);
+    }
+
+    $db->prepare('UPDATE tasks SET updated_at = CURRENT_TIMESTAMP, assignee = ? WHERE id = ?')->execute([$memberName, $id]);
+
+    // Powiadomienie bota
+    notify_bot('task.assigned', $task, $memberName, "📋 Zostałeś przydzielony do zadania: **{$id}** — " . ($task['title'] ?? ''));
+
+    // Zwróć zaktualizowany obiekt task ze wszystkimi assignees
+    $stmt = $db->prepare('SELECT * FROM tasks WHERE id = ?');
+    $stmt->execute([$id]);
+    $after = $stmt->fetch();
+    $idEsc = addslashes($id);
+    $assignees = $db->query("SELECT m.* FROM team_members m JOIN task_assignees a ON a.member_id = m.id WHERE a.task_id = '$idEsc'")->fetchAll();
+    foreach ($assignees as &$ass) {
+        $ass['name'] = clean_member_name($ass['name']);
+    }
+    $after['assignees'] = $assignees;
+
+    json_out(['data' => $after], 200, ['action' => 'assign_task', 'target_id' => $id, 'after' => $memberName]);
+}
+
+// DELETE /api/tasks/:id/assign/:memberId — usuń przydział (HUB-225)
+if (preg_match('#^/api/tasks/([^/]+)/assign/(\d+)$#', $path, $m) && $method === 'DELETE') {
+    $id = $m[1];
+    $memberId = (int)$m[2];
+
+    $stmt = $db->prepare('SELECT * FROM tasks WHERE id = ?');
+    $stmt->execute([$id]);
+    $task = $stmt->fetch();
+    if (!$task) json_out(['error' => 'task not found'], 404);
+
+    $db->prepare('DELETE FROM task_assignees WHERE task_id = ? AND member_id = ?')->execute([$id, $memberId]);
+    $db->prepare('UPDATE tasks SET updated_at = CURRENT_TIMESTAMP WHERE id = ?')->execute([$id]);
+
+    $stmt = $db->prepare('SELECT * FROM tasks WHERE id = ?');
+    $stmt->execute([$id]);
+    $after = $stmt->fetch();
+    $idEsc = addslashes($id);
+    $assignees = $db->query("SELECT m.* FROM team_members m JOIN task_assignees a ON a.member_id = m.id WHERE a.task_id = '$idEsc'")->fetchAll();
+    foreach ($assignees as &$ass) {
+        $ass['name'] = clean_member_name($ass['name']);
+    }
+    $after['assignees'] = $assignees;
+
+    json_out(['data' => $after], 200, ['action' => 'unassign_task', 'target_id' => $id]);
+}
+
+if (preg_match('#^/api/tasks/([A-Za-z0-9_-]+)$#', $path, $m) && $method === 'DELETE') {
     $id = $m[1];
     $stmt = $db->prepare('SELECT * FROM tasks WHERE id = ?'); $stmt->execute([$id]);
     $before = $stmt->fetch();
@@ -620,6 +760,13 @@ if (preg_match('#^/api/tasks/(.+)/notes$#', $path, $m) && $method === 'POST') {
     $id = $m[1]; $body = json_decode(file_get_contents('php://input'), true) ?? [];
     $note = $body['note'] ?? null;
     if (!$note) json_out(['error' => 'note required'], 400);
+
+    // Tag note with active agent/author attribution if authenticated via API key or user
+    if ($_AGENT && $_AGENT !== 'anonymous' && !str_starts_with($note, '[')) {
+        $cleanAgent = str_replace(['agent:', 'pat:', 'mcp:'], '', $_AGENT);
+        $note = "[{$cleanAgent}] " . $note;
+    }
+
     $db->prepare('INSERT INTO task_notes (task_id, note) VALUES (?, ?)')->execute([$id, $note]);
     $eid = $db->lastInsertId();
     json_out(['data' => ['id' => $eid, 'task_id' => $id, 'note' => $note]], 201, ['action' => 'add_note', 'target_id' => $id, 'after' => $note]);
@@ -725,9 +872,10 @@ if ($path === '/api/projects' && $method === 'POST') {
     $website = $body['website'] ?? null;
     $contactEmail = $body['contact_email'] ?? null;
     $matrixRoomId = $body['matrix_room_id'] ?? null;
+    $sprintDeadline = !empty($body['sprint_deadline']) ? $body['sprint_deadline'] : null;
 
-    $stmt = $db->prepare("INSERT INTO projects (slug, name, prefix, description, color, is_active, status, parent_slug, sort_order, logo_url, repository_url, website, contact_email, matrix_room_id) VALUES (?, ?, ?, ?, ?, $isActiveSql, ?, ?, ?, ?, ?, ?, ?, ?)");
-    $stmt->execute([$slug, $name, $prefix, $desc, $color, $status, $parentSlug, $sortOrder, $logoUrl, $repoUrl, $website, $contactEmail, $matrixRoomId]);
+    $stmt = $db->prepare("INSERT INTO projects (slug, name, prefix, description, color, is_active, status, parent_slug, sort_order, logo_url, repository_url, website, contact_email, matrix_room_id, sprint_deadline) VALUES (?, ?, ?, ?, ?, $isActiveSql, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    $stmt->execute([$slug, $name, $prefix, $desc, $color, $status, $parentSlug, $sortOrder, $logoUrl, $repoUrl, $website, $contactEmail, $matrixRoomId, $sprintDeadline]);
 
     $stmt = $db->prepare('SELECT p.*, 0 AS task_count, 0 AS done_count FROM projects p WHERE p.slug = ?');
     $stmt->execute([$slug]);
@@ -748,13 +896,16 @@ if (preg_match('#^/api/projects/([a-zA-Z0-9_\-]+)$#', $path, $m) && $method === 
     if (!$before) json_out(['error' => 'project not found'], 404);
 
     $updates = []; $params = [];
-    foreach (['name', 'prefix', 'description', 'color', 'is_active', 'status', 'parent_slug', 'sort_order', 'logo_url', 'repository_url', 'website', 'contact_email', 'matrix_room_id'] as $f) {
+    foreach (['name', 'prefix', 'description', 'color', 'is_active', 'status', 'parent_slug', 'sort_order', 'logo_url', 'repository_url', 'website', 'contact_email', 'matrix_room_id', 'sprint_deadline'] as $f) {
         if (array_key_exists($f, $body)) {
             if ($f === 'is_active') {
                 $val = !empty($body[$f]) ? 'true' : 'false';
                 $updates[] = "is_active = $val";
             } elseif ($f === 'parent_slug' && empty($body[$f])) {
                 $updates[] = "parent_slug = ?";
+                $params[] = null;
+            } elseif ($f === 'sprint_deadline' && empty($body[$f])) {
+                $updates[] = "sprint_deadline = ?";
                 $params[] = null;
             } else {
                 $updates[] = "$f = ?";
@@ -1011,6 +1162,44 @@ if (preg_match('#^/api/invitations/(\d+)$#', $path, $m) && $method === 'DELETE')
     json_out(['data' => ['id' => $id, 'deleted' => true]]);
 }
 
+// POST /api/tasks/:id/attachments — zapis załącznika na dysku
+if (preg_match('#^/api/tasks/(.+)/attachments$#', $path, $m) && $method === 'POST') {
+    $id = $m[1];
+    $stmt = $db->prepare('SELECT id FROM tasks WHERE id = ?'); $stmt->execute([$id]);
+    if (!$stmt->fetch()) json_out(['error' => 'task not found'], 404);
+    if (!isset($_FILES['file']) || !is_array($_FILES['file']) || $_FILES['file']['error'] !== UPLOAD_ERR_OK) {
+        json_out(['error' => 'file required'], 400);
+    }
+    $file = $_FILES['file'];
+    $body = file_get_contents($file['tmp_name']);
+    if ($body === false) json_out(['error' => 'cannot read uploaded file'], 400);
+    $size = strlen($body);
+    $max = (int)(getenv('TASKS_ATTACHMENT_MAX_BYTES') ?: (25 * 1024 * 1024));
+    if ($size === 0 || $size > $max) json_out(['error' => 'invalid file size'], 400);
+    $filename = safe_attachment_name($file['name'] ?? 'attachment');
+    $finfo = function_exists('finfo_open') ? finfo_open(FILEINFO_MIME_TYPE) : false;
+    $mime = $finfo ? (finfo_file($finfo, $file['tmp_name']) ?: null) : null;
+    $mime = $mime ?: ($file['type'] ?? 'application/octet-stream');
+    $key = date('Ymd') . '/' . bin2hex(random_bytes(16)) . '_' . $filename;
+    if (!s3_put($key, $body)) json_out(['error' => 'storage write failed'], 500);
+    $uploadedBy = $_SESSION['user']['name'] ?? $_SESSION['user']['email'] ?? $agent;
+    if (is_array($uploadedBy)) {
+        $uploadedBy = implode(' ', array_filter($uploadedBy, 'is_string')) ?: (string)$agent;
+    }
+    $uploadedBy = (string)$uploadedBy;
+    try {
+        $db->prepare('INSERT INTO task_attachments (task_id, filename, mime_type, size_bytes, s3_key, uploaded_by) VALUES (?, ?, ?, ?, ?, ?)')
+            ->execute([$id, $filename, $mime, $size, $key, $uploadedBy]);
+        $attId = $db->lastInsertId();
+    } catch (Throwable $e) {
+        s3_delete($key);
+        json_out(['error' => 'attachment save failed'], 500);
+    }
+    audit_log($db, 'upload_attachment', $id, $method, $path, null, $filename, $ip, 201);
+    $stmt = $db->prepare('SELECT * FROM task_attachments WHERE id = ?'); $stmt->execute([$attId]);
+    json_out(['data' => $stmt->fetch()], 201);
+}
+
 // GET /api/tasks/:id/attachments — list attachments for task
 if (preg_match('#^/api/tasks/(.+)/attachments$#', $path, $m) && $method === 'GET') {
     $stmt = $db->prepare('SELECT * FROM task_attachments WHERE task_id = ? ORDER BY created_at DESC');
@@ -1026,8 +1215,11 @@ if (preg_match('#^/api/attachments/(\d+)/download$#', $path, $m) && $method === 
     if (!$att) { json_out(['error' => 'not found'], 404); exit; }
     $body = s3_get($att['s3_key']);
     if ($body === null) { json_out(['error' => 'S3 fetch failed'], 500); exit; }
-    header('Content-Type: ' . ($att['mime_type'] ?: 'application/octet-stream'));
-    header('Content-Disposition: attachment; filename="' . $att['filename'] . '"');
+    $mime = $att['mime_type'] ?: 'application/octet-stream';
+    $inline = isset($_GET['inline']) || strpos($mime, 'image/') === 0 || $mime === 'application/pdf';
+    header('Content-Type: ' . $mime);
+    header('Content-Disposition: ' . ($inline ? 'inline' : 'attachment') . '; filename="' . $att['filename'] . '"');
+    header('X-Content-Type-Options: nosniff');
     header('Content-Length: ' . strlen($body));
     echo $body;
     exit;
@@ -1042,6 +1234,183 @@ if (preg_match('#^/api/attachments/(\d+)$#', $path, $m) && $method === 'DELETE')
     s3_delete($att['s3_key']);
     $db->prepare('DELETE FROM task_attachments WHERE id = ?')->execute([$m[1]]);
     json_out(['ok' => true]);
+}
+
+// ==============================================================================
+// CLIENT PORTAL & PROJECT SHARES (FLW-19: Read-Only RODO-Safe Client Portal)
+// ==============================================================================
+
+// Ensure project_shares table exists
+try {
+    if ($DB_DIALECT === 'pg') {
+        $db->exec("CREATE TABLE IF NOT EXISTS project_shares (
+            id TEXT PRIMARY KEY,
+            project_slug TEXT NOT NULL,
+            token TEXT NOT NULL UNIQUE,
+            label TEXT,
+            created_by TEXT,
+            is_active BOOLEAN NOT NULL DEFAULT TRUE,
+            expires_at TIMESTAMP,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )");
+    } else {
+        $db->exec("CREATE TABLE IF NOT EXISTS project_shares (
+            id TEXT PRIMARY KEY,
+            project_slug TEXT NOT NULL,
+            token TEXT NOT NULL UNIQUE,
+            label TEXT,
+            created_by TEXT,
+            is_active INTEGER NOT NULL DEFAULT 1,
+            expires_at DATETIME,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )");
+    }
+} catch (Throwable $e) {}
+
+// GET /api/projects/:slug/shares — list share links for project (Auth required)
+if (preg_match('#^/api/projects/([a-zA-Z0-9_\-]+)/shares$#', $path, $m) && $method === 'GET') {
+    $slug = $m[1];
+    $stmt = $db->prepare('SELECT id, project_slug, token, label, created_by, is_active, expires_at, created_at FROM project_shares WHERE project_slug = ? ORDER BY created_at DESC');
+    $stmt->execute([$slug]);
+    $shares = $stmt->fetchAll();
+    foreach ($shares as &$s) {
+        $s['is_active'] = (bool)$s['is_active'];
+        $s['is_expired'] = !empty($s['expires_at']) && (strtotime($s['expires_at']) < time());
+    }
+    json_out(['data' => $shares]);
+}
+
+// POST /api/projects/:slug/shares — create new share link (Auth required)
+if (preg_match('#^/api/projects/([a-zA-Z0-9_\-]+)/shares$#', $path, $m) && $method === 'POST') {
+    $slug = $m[1];
+    $body = json_decode(file_get_contents('php://input'), true) ?? [];
+    $label = trim($body['label'] ?? '') ?: 'Podgląd dla klienta';
+    $days = !empty($body['expires_in_days']) ? (int)$body['expires_in_days'] : null;
+    
+    $token = bin2hex(random_bytes(24));
+    $id = 'sh_' . bin2hex(random_bytes(8));
+    $expiresAt = $days ? date('Y-m-d H:i:s', time() + ($days * 86400)) : null;
+
+    $isActiveVal = $DB_DIALECT === 'pg' ? 'true' : 1;
+    if ($DB_DIALECT === 'pg') {
+        $stmt = $db->prepare('INSERT INTO project_shares (id, project_slug, token, label, created_by, is_active, expires_at) VALUES (?, ?, ?, ?, ?, true, ?)');
+        $stmt->execute([$id, $slug, $token, $label, $_AGENT, $expiresAt]);
+    } else {
+        $stmt = $db->prepare('INSERT INTO project_shares (id, project_slug, token, label, created_by, is_active, expires_at) VALUES (?, ?, ?, ?, ?, 1, ?)');
+        $stmt->execute([$id, $slug, $token, $label, $_AGENT, $expiresAt]);
+    }
+
+    $stmt = $db->prepare('SELECT id, project_slug, token, label, created_by, is_active, expires_at, created_at FROM project_shares WHERE id = ?');
+    $stmt->execute([$id]);
+    $created = $stmt->fetch();
+    $created['is_active'] = (bool)$created['is_active'];
+    $created['is_expired'] = false;
+    json_out(['data' => $created], 201);
+}
+
+// DELETE /api/projects/:slug/shares/:id — delete/revoke share link (Auth required)
+if (preg_match('#^/api/projects/([a-zA-Z0-9_\-]+)/shares/([a-zA-Z0-9_\-]+)$#', $path, $m) && $method === 'DELETE') {
+    $slug = $m[1];
+    $shareId = $m[2];
+    $stmt = $db->prepare('DELETE FROM project_shares WHERE id = ? AND project_slug = ?');
+    $stmt->execute([$shareId, $slug]);
+    json_out(['ok' => true]);
+}
+
+// GET /api/public/project/:token — Public Client Read-Only View (RODO-Safe, No Auth required)
+if (preg_match('#^/api/public/project/([a-zA-Z0-9]+)$#', $path, $m) && $method === 'GET') {
+    $token = $m[1];
+    $stmt = $db->prepare('SELECT * FROM project_shares WHERE token = ?');
+    $stmt->execute([$token]);
+    $share = $stmt->fetch();
+
+    if (!$share) {
+        json_out(['error' => 'not_found', 'message' => 'Link do podglądu projektu nie istnieje lub został usunięty.'], 404);
+    }
+
+    $isActive = (bool)$share['is_active'];
+    $isExpired = !empty($share['expires_at']) && (strtotime($share['expires_at']) < time());
+
+    if (!$isActive || $isExpired) {
+        json_out(['error' => 'expired_or_revoked', 'message' => 'Dostęp do tego projektu wygasł lub został unieważniony przez Project Managera.'], 403);
+    }
+
+    $projectSlug = $share['project_slug'];
+    $stmt = $db->prepare('SELECT slug, name, prefix, description, color, logo_url, status, website, created_at FROM projects WHERE slug = ?');
+    $stmt->execute([$projectSlug]);
+    $project = $stmt->fetch();
+
+    if (!$project) {
+        $project = [
+            'slug' => $projectSlug,
+            'name' => strtoupper($projectSlug),
+            'prefix' => strtoupper(substr($projectSlug, 0, 3)),
+            'description' => null,
+            'color' => 'blue',
+            'status' => 'active'
+        ];
+    }
+
+    // Pobierz zadania — WYŁĄCZNIE pola bezpieczne RODO (zero nazwisk, zero notatek wewnętrznych, zero stawek/IP)
+    $stmt = $db->prepare("
+        SELECT id, title, description, status, priority, estimate_min, created_at, updated_at, completed_at
+        FROM tasks
+        WHERE project = ?
+        ORDER BY 
+            CASE status
+                WHEN 'IN_PROGRESS' THEN 1
+                WHEN 'REVIEW' THEN 2
+                WHEN 'TODO' THEN 3
+                WHEN 'BLOCKED' THEN 4
+                WHEN 'DONE' THEN 5
+                ELSE 6
+            END,
+            priority ASC,
+            created_at DESC
+    ");
+    $stmt->execute([$projectSlug]);
+    $tasks = $stmt->fetchAll();
+
+    $total = count($tasks);
+    $done = 0;
+    $wip = 0;
+    $todo = 0;
+    $blocked = 0;
+    $review = 0;
+    $totalMinutes = 0;
+
+    foreach ($tasks as $t) {
+        if ($t['status'] === 'DONE') $done++;
+        elseif ($t['status'] === 'IN_PROGRESS') $wip++;
+        elseif ($t['status'] === 'TODO') $todo++;
+        elseif ($t['status'] === 'BLOCKED') $blocked++;
+        elseif ($t['status'] === 'REVIEW') $review++;
+        if (!empty($t['estimate_min'])) $totalMinutes += (int)$t['estimate_min'];
+    }
+
+    $percent = $total > 0 ? round(($done / $total) * 100, 1) : 0.0;
+
+    json_out([
+        'data' => [
+            'share' => [
+                'label' => $share['label'] ?: 'Podgląd projektu dla klienta',
+                'created_at' => $share['created_at'],
+                'expires_at' => $share['expires_at'],
+            ],
+            'project' => $project,
+            'summary' => [
+                'total' => $total,
+                'done' => $done,
+                'in_progress' => $wip,
+                'review' => $review,
+                'todo' => $todo,
+                'blocked' => $blocked,
+                'percent' => $percent,
+                'total_estimate_hours' => round($totalMinutes / 60, 1),
+            ],
+            'tasks' => $tasks,
+        ]
+    ]);
 }
 
 // POST /api/webhooks/git or /api/webhooks/forgejo — Git.Hubsys.pl / Forgejo Webhook integration (HUB-24)

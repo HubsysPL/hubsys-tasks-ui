@@ -83,9 +83,8 @@ if [ ! -f "$SUPABASE_DIR/.env" ]; then
 fi
 
 echo "==> [4/8] Tasks CLI + template"
-mkdir -p "$TASKS_TEMPLATE_DIR" "$DB_DIR" /opt/hubsys-tasks/tasks-ui
+mkdir -p "$TASKS_TEMPLATE_DIR" "$DB_DIR" /opt/hubsys-tasks/tasks-ui/dist
 install -m 0755 /opt/hubsys-tasks/tasks "$TASKS_BIN" 2>/dev/null || true
-install -m 0755 /opt/hubsys-tasks/tasks-pg "$TASKS_BIN-pg" 2>/dev/null || true
 install -m 0644 /opt/hubsys-tasks/api_router.php.template "$TASKS_TEMPLATE_DIR/" 2>/dev/null || true
 
 echo "==> [5/8] Pull Supabase images (może chwilę potrwać)"
@@ -144,13 +143,13 @@ echo "================================================"
 echo ""
 echo "  Supabase Studio : http://${SUPABASE_DOMAIN}:8000  (login: DASHBOARD_USERNAME/PASSWORD z /opt/supabase/.env)"
 echo "  Postgres        : 127.0.0.1:5432  (user: $PG_USER, pass: \$POSTGRES_PASSWORD)"
-echo "  Tasks CLI       : TASKS_DB_PG_DSN=\"pgsql:host=127.0.0.1;port=5432;dbname=postgres\" /usr/local/bin/tasks-pg list"
-echo "  Tasks API       : 127.0.0.1:${API_PORT}  (Bearer: /usr/local/bin/tasks-pg key create <agent>)"
-echo "  Tasks UI        : /opt/hubsys-tasks/tasks-ui (osobny deploy)"
+echo "  Tasks CLI       : /usr/local/bin/tasks list   (config: /root/.config/tasks/config.php)"
+echo "  Tasks API       : 127.0.0.1:${API_PORT}  (Bearer: /usr/local/bin/tasks key create <agent>)"
+echo "  Tasks UI        : /opt/hubsys-tasks/tasks-ui/dist (statyczne pliki + Caddy)"
 echo ""
 echo "  NASTĘPNE KROKI:"
 echo "  1. Poczekaj aż Supabase wystartuje (docker compose ps w /opt/supabase)"
 echo "  2. Uruchom migrację SQLite→PG (komenda powyżej)"
-echo "  3. Przetestuj: /usr/local/bin/tasks-pg list"
-echo "  4. Deploy tasks-ui + Caddy (osobny provision.sh w tasks-ui/deploy/)"
+echo "  3. Przetestuj: /usr/local/bin/tasks list"
+echo "  4. Skopiuj dist/ (WebUI) do /opt/hubsys-tasks/tasks-ui/dist i skonfiguruj Caddy"
 echo ""

@@ -36,8 +36,9 @@ if ($usePg) {
             PDO::ATTR_TIMEOUT => 2,
         ]);
     } catch (Throwable $e) {
-        $usePg = false;
-        $DB_DIALECT = 'sqlite';
+        fwrite(STDERR, "Błąd połączenia z PostgreSQL (TASKS_DB_PG_DSN): " . $e->getMessage() . PHP_EOL);
+        fwrite(STDERR, "Odmowa cichego fallbacku do lokalnego SQLite — źródło prawdy to PG na 192.168.100.50:5433." . PHP_EOL);
+        exit(1);
     }
 }
 
@@ -96,6 +97,7 @@ function schema_sql(string $dialect): string {
             branch TEXT,
             parent_id TEXT,
             estimate_min INTEGER,
+            due_date {$T},
             created_at {$T} NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at {$T} NOT NULL DEFAULT CURRENT_TIMESTAMP,
             completed_at {$T}
@@ -137,6 +139,7 @@ function schema_sql(string $dialect): string {
             matrix_room_id TEXT,
             sort_order INTEGER NOT NULL DEFAULT 0,
             parent_slug TEXT,
+            sprint_deadline {$T},
             created_at {$T} NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
         CREATE TABLE IF NOT EXISTS team_members (
@@ -187,6 +190,16 @@ function schema_sql(string $dialect): string {
             uploaded_by TEXT,
             created_at {$T} NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
+        CREATE TABLE IF NOT EXISTS project_shares (
+            id TEXT PRIMARY KEY,
+            project_slug TEXT NOT NULL,
+            token TEXT NOT NULL UNIQUE,
+            label TEXT,
+            created_by TEXT,
+            is_active {$BOOL},
+            expires_at {$T},
+            created_at {$T} NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
         CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project);
         CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
         CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_id);
@@ -212,12 +225,16 @@ try {
             "ALTER TABLE team_members ADD COLUMN IF NOT EXISTS avatar_url TEXT",
             "ALTER TABLE tasks ALTER COLUMN project DROP NOT NULL",
             "ALTER TABLE projects ADD COLUMN IF NOT EXISTS parent_slug TEXT",
+            "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS due_date TIMESTAMP",
+            "ALTER TABLE projects ADD COLUMN IF NOT EXISTS sprint_deadline TIMESTAMP",
         ];
     } else {
         $pgAlters = [
             "ALTER TABLE team_members ADD COLUMN email TEXT",
             "ALTER TABLE team_members ADD COLUMN wdo_user_id INTEGER UNIQUE",
             "ALTER TABLE team_members ADD COLUMN avatar_url TEXT",
+            "ALTER TABLE tasks ADD COLUMN due_date DATETIME",
+            "ALTER TABLE projects ADD COLUMN sprint_deadline DATETIME",
             // SQLite doesn't support DROP NOT NULL cleanly, must recreate
         ];
     }
@@ -264,6 +281,7 @@ function detectCurrentProject(): string
     if (strpos($cwd, 'portal-panstwowy') !== false) return 'portal';
     if (strpos($cwd, 'nexabank') !== false) return 'nexa';
     if (strpos($cwd, 'offerino') !== false) return 'offerino';
+    if (strpos($cwd, 'SelfCheckoutSimulator') !== false || strpos($cwd, 'self-checkout') !== false) return 'self-checkout';
     if (strpos($cwd, 'hubsys') !== false) return 'hubsys';
     return 'hubsys';
 }
@@ -685,6 +703,8 @@ function addTask(PDO $db, array $args): void
             $parentId = strtoupper(explode('=', $arg, 2)[1]);
         } elseif (str_starts_with($arg, '--estimate=')) {
             $estimateMin = (int)explode('=', $arg, 2)[1];
+        } elseif (str_starts_with($arg, '--due=') || str_starts_with($arg, '--deadline=')) {
+            $dueDate = explode('=', $arg, 2)[1];
         } else {
             $titleParts[] = $arg;
         }
@@ -709,7 +729,7 @@ function addTask(PDO $db, array $args): void
     $prefix = getProjectPrefix($project);
     $id = generateNextId($db, $prefix);
 
-    $stmt = $db->prepare("INSERT INTO tasks (id, project, title, description, status, priority, tags, parent_id, estimate_min) VALUES (:id, :project, :title, :description, 'TODO', :priority, :tags, :parent_id, :estimate_min)");
+    $stmt = $db->prepare("INSERT INTO tasks (id, project, title, description, status, priority, tags, parent_id, estimate_min, due_date) VALUES (:id, :project, :title, :description, 'TODO', :priority, :tags, :parent_id, :estimate_min, :due_date)");
     $stmt->execute([
         'id' => $id,
         'project' => strtolower($project),
@@ -718,11 +738,12 @@ function addTask(PDO $db, array $args): void
         'priority' => $priority,
         'tags' => $tags,
         'parent_id' => $parentId,
-        'estimate_min' => $estimateMin
+        'estimate_min' => $estimateMin,
+        'due_date' => $dueDate ?? null
     ]);
 
     echo "\n" . c(" ✓ Utworzono zadanie: ", 'green', true) . c($id, 'gold', true) . " • " . c($title, 'white', true) . "\n";
-    echo "   Projekt: " . strtoupper($project) . " | Priorytet: " . priorityBadge($priority) . ($tags ? " | Tagi: #{$tags}" : "") . ($parentId ? " | Subtask: " . c($parentId, 'cyan') : "") . ($estimateMin ? " | Est: {$estimateMin}min" : "") . "\n\n";
+    echo "   Projekt: " . strtoupper($project) . " | Priorytet: " . priorityBadge($priority) . ($tags ? " | Tagi: #{$tags}" : "") . ($parentId ? " | Subtask: " . c($parentId, 'cyan') : "") . ($estimateMin ? " | Est: {$estimateMin}min" : "") . (!empty($dueDate) ? " | Termin: " . c($dueDate, 'yellow') : "") . "\n\n";
 }
 
 function addSubtask(PDO $db, array $args): void
@@ -989,6 +1010,15 @@ function showTaskDetails(PDO $db, ?string $id): void
     }
     if ($tEst || $logged > 0) {
         echo "  " . c("Czas:         ", 'cyan') . ($tEst ? "Est: {$tEst}min" : "") . ($tEst && $logged ? " | " : "") . ($logged > 0 ? "Zalogowano: {$logged}min" : "") . "\n";
+    }
+    if (!empty($task['due_date'])) {
+        $now = time();
+        $target = strtotime($task['due_date']);
+        $diffHours = round(($target - $now) / 3600);
+        $diffDays = ceil(($target - $now) / 86400);
+        $isOverdue = $target < $now;
+        $dlStr = $isOverdue ? c("OPÓŹNIONE (o " . abs($diffDays) . "d)", 'red', true) : ($diffHours <= 24 ? c("PILNE (<24h, zostało {$diffHours}h)", 'yellow', true) : c("Zostało {$diffDays} dni", 'green'));
+        echo "  " . c("Termin:       ", 'cyan') . c($task['due_date'], 'white', true) . " • {$dlStr}\n";
     }
     echo "  " . c("Utworzono:    ", 'cyan') . $task['created_at'] . "\n";
 
@@ -1724,11 +1754,77 @@ function handleRpcCall(PDO $db, array $args): void
             break;
         case 'tasks.stats':
             $stats = $db->query("SELECT status, count(*) as c FROM tasks GROUP BY status")->fetchAll();
-            $result = ['stats' => $stats];
+            $byProject = $db->query("SELECT project, COUNT(*) AS total, SUM(CASE WHEN status='DONE' THEN 1 ELSE 0 END) AS done FROM tasks GROUP BY project ORDER BY project")->fetchAll();
+            $totalRow = $db->query("SELECT COUNT(*) AS n FROM tasks")->fetch();
+            $result = ['stats' => $stats, 'by_status' => $stats, 'by_project' => $byProject, 'total' => (int)($totalRow['n'] ?? 0)];
             break;
         case 'tasks.list':
             $stmt = $db->query("SELECT id, project, title, status, priority FROM tasks WHERE status != 'DONE' ORDER BY priority, updated_at DESC LIMIT 20");
             $result = ['tasks' => $stmt->fetchAll()];
+            break;
+        case 'tasks.context':
+            $dialect = $GLOBALS['DB_DIALECT'];
+            $todayDoneSql = $dialect === 'pg'
+                ? "status='DONE' AND completed_at::date = CURRENT_DATE"
+                : "status='DONE' AND date(completed_at)=date('now')";
+            $inProgress = $db->query("SELECT * FROM tasks WHERE status='IN_PROGRESS' ORDER BY priority, updated_at")->fetchAll();
+            $blocked = $db->query("SELECT * FROM tasks WHERE status='BLOCKED' ORDER BY priority, updated_at")->fetchAll();
+            $todayDone = $db->query("SELECT * FROM tasks WHERE $todayDoneSql")->fetchAll();
+            $row = $db->query("SELECT COUNT(*) AS total, SUM(CASE WHEN status='DONE' THEN 1 ELSE 0 END) AS done, SUM(CASE WHEN status='TODO' THEN 1 ELSE 0 END) AS todo, SUM(CASE WHEN status='IN_PROGRESS' THEN 1 ELSE 0 END) AS wip, SUM(CASE WHEN status='BLOCKED' THEN 1 ELSE 0 END) AS blocked FROM tasks")->fetch();
+            $stats = [];
+            foreach (['total','done','todo','wip','blocked'] as $ck) { $stats[$ck] = (int)($row[$ck] ?? 0); }
+            $result = ['in_progress' => $inProgress, 'blocked' => $blocked, 'today_done' => $todayDone, 'stats' => $stats];
+            break;
+        case 'tasks.query':
+            $where = []; $bind = [];
+            if (!empty($params['project'])) { $where[] = "project = ?"; $bind[] = $params['project']; }
+            if (!empty($params['status'])) { $where[] = "status = ?"; $bind[] = strtoupper((string)$params['status']); }
+            if (!empty($params['priority'])) {
+                $map = ['P1'=>'CRITICAL','P2'=>'HIGH','P3'=>'MEDIUM','P4'=>'LOW'];
+                $p = strtoupper((string)$params['priority']);
+                $where[] = "priority = ?"; $bind[] = $map[$p] ?? $p;
+            }
+            $sql = "SELECT * FROM tasks";
+            if ($where) { $sql .= " WHERE " . implode(" AND ", $where); }
+            $sql .= " ORDER BY CASE status WHEN 'IN_PROGRESS' THEN 1 WHEN 'BLOCKED' THEN 2 WHEN 'TODO' THEN 3 WHEN 'REVIEW' THEN 4 ELSE 5 END, id";
+            $stmt = $db->prepare($sql);
+            $stmt->execute($bind);
+            $rows = $stmt->fetchAll();
+            if (!empty($params['q'])) {
+                $q = strtolower((string)$params['q']);
+                $rows = array_values(array_filter($rows, function ($r) use ($q) {
+                    $t = strtolower((string)($r['title'] ?? ''));
+                    $d = strtolower((string)($r['description'] ?? ''));
+                    return str_contains($t, $q) || str_contains($d, $q);
+                }));
+            }
+            $result = ['count' => count($rows), 'tasks' => $rows];
+            break;
+        case 'tasks.get':
+            $tid = (string)($params['id'] ?? '');
+            if ($tid === '') { $result = ['error' => 'id required']; break; }
+            $stmt = $db->prepare("SELECT * FROM tasks WHERE id = ?");
+            $stmt->execute([$tid]);
+            $task = $stmt->fetch();
+            if (!$task) { $result = ['error' => "task $tid not found"]; break; }
+            $n = $db->prepare("SELECT * FROM task_notes WHERE task_id = ? ORDER BY created_at");
+            $n->execute([$tid]);
+            $a = $db->prepare("SELECT m.* FROM team_members m JOIN task_assignees a ON a.member_id = m.id WHERE a.task_id = ?");
+            $a->execute([$tid]);
+            $result = ['task' => $task, 'notes' => $n->fetchAll(), 'assignees' => $a->fetchAll()];
+            break;
+        case 'tasks.search':
+            $q = (string)($params['q'] ?? '');
+            if ($q === '') { $result = ['error' => 'q required']; break; }
+            $like = $GLOBALS['DB_DIALECT'] === 'pg' ? 'ILIKE' : 'LIKE';
+            $stmt = $db->prepare("SELECT * FROM tasks WHERE title $like ? OR description $like ? ORDER BY updated_at DESC LIMIT 50");
+            $stmt->execute(["%$q%", "%$q%"]);
+            $rows = $stmt->fetchAll();
+            $result = ['q' => $q, 'count' => count($rows), 'hits' => $rows];
+            break;
+        case 'tasks.projects':
+            $rows = $db->query("SELECT p.slug, p.name, p.prefix, p.color, (SELECT COUNT(*) FROM tasks t WHERE t.project = p.slug) AS task_count, (SELECT COUNT(*) FROM tasks t WHERE t.project = p.slug AND t.status='DONE') AS done_count FROM projects p ORDER BY p.slug")->fetchAll();
+            $result = ['count' => count($rows), 'projects' => $rows];
             break;
         default:
             $result = ['error' => "Unknown RPC method '$method'"];
