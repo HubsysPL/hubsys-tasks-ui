@@ -248,6 +248,15 @@ export function AppHeader({
                         <button type="button" onClick={() => { onOpenDocs(); setUserMenuOpen(false); }} className="w-full text-left px-3.5 py-2 hover:bg-slate-50 flex items-center gap-2.5 text-slate-700 font-medium">
                           <span>📚</span><span>Dokumentacja REST API</span>
                         </button>
+                        <a
+                          href="https://docs.hubsys.pl/tasks/introduction"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => setUserMenuOpen(false)}
+                          className="w-full text-left px-3.5 py-2 hover:bg-slate-50 flex items-center gap-2.5 text-slate-700 font-medium"
+                        >
+                          <span>📖</span><span>Baza wiedzy (docs.hubsys.pl)</span><span className="ml-auto text-[10px] text-slate-400">↗</span>
+                        </a>
                       </div>
                       <div className="border-t border-slate-100 pt-1">
                         <button type="button" onClick={() => { setUserMenuOpen(false); onLogout(); }} className="w-full text-left px-3.5 py-2 hover:bg-rose-50 text-rose-700 flex items-center gap-2.5 font-bold">

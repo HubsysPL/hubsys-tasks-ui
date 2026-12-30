@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import { useAuth } from './hooks/useAuth';
 import { useTasks } from './hooks/useTasks';
 import { api } from './api';
@@ -21,6 +21,8 @@ import { TaskListView } from './components/board/TaskListView';
 import { UserProfileModal } from './components/modals/UserProfileModal';
 import { FlowNotificationsModal } from './components/modals/FlowNotificationsModal';
 import { PendingInvitationsModal } from './components/modals/PendingInvitationsModal';
+
+const LandingPage = lazy(() => import('./components/landing/LandingPage'));
 
 function getShareTokenFromUrl(): string | null {
   if (typeof window === 'undefined') return null;
@@ -79,6 +81,7 @@ export default function App() {
   const [showSearch, setShowSearch] = useState(false);
   const [showApiKeys, setShowApiKeys] = useState(false);
   const [showDocs, setShowDocs] = useState(false);
+  const [showLoginModal, setShowLoginModal] = useState(false);
   const [sharingProject, setSharingProject] = useState<Project | null>(null);
   const [pendingInvitations, setPendingInvitations] = useState<PendingInvitation[]>([]);
   const [viewMode, setViewMode] = useState<'board' | 'list'>('board');
@@ -180,6 +183,29 @@ export default function App() {
   }
 
   if (authChecked && !user && !isOpenMode) {
+    const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
+    const isLoginRoute = pathname === '/login';
+    const isWelcomeRoute = pathname === '/welcome';
+    const showLanding = !showLoginModal && !authError && !isLoginRoute && (authConfig?.mode === 'saas' || isWelcomeRoute);
+
+    if (showLanding) {
+      return (
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center bg-slate-950 text-slate-300">
+              <div className="inline-block w-10 h-10 border-4 border-slate-700 border-t-amber-400 rounded-full animate-spin" />
+            </div>
+          }
+        >
+          <LandingPage
+            authConfig={authConfig}
+            onLogin={login}
+            onOpenApiKeyLogin={() => setShowLoginModal(true)}
+          />
+        </Suspense>
+      );
+    }
+
     return (
       <LoginGate
         user={null}
@@ -187,6 +213,7 @@ export default function App() {
         authConfig={authConfig}
         authError={authError}
         onLogin={login}
+        onBackToLanding={authConfig?.mode === 'saas' ? () => setShowLoginModal(false) : undefined}
       />
     );
   }
@@ -398,8 +425,17 @@ export default function App() {
         />
       )}
 
-      <footer className="text-center py-3 text-xs text-slate-400 border-t border-slate-200 bg-white">
-        Hubsys Tasks • Open-Core Kanban &amp; Ecosystem Manager
+      <footer className="text-center py-3 text-xs text-slate-400 border-t border-slate-200 bg-white flex flex-wrap items-center justify-center gap-3">
+        <span>Hubsys Tasks • Open-Core Kanban &amp; Ecosystem Manager</span>
+        <span>·</span>
+        <a
+          href="https://docs.hubsys.pl/tasks/introduction"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-slate-500 hover:text-hubsys-action font-semibold transition"
+        >
+          Dokumentacja (docs.hubsys.pl)
+        </a>
       </footer>
     </div>
   );

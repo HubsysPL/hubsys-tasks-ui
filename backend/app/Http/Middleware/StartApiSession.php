@@ -22,6 +22,10 @@ class StartApiSession
 
     private function shouldStartSession(Request $request): bool
     {
+        if ($request->is('api/health', 'api/auth/providers', 'api/public/*')) {
+            return false;
+        }
+
         if ($request->is('api/auth/*')) {
             return true;
         }

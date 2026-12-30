@@ -13,6 +13,6 @@ class HealthController extends Controller
             'ok' => true,
             'mode' => config('tasks.mode'),
             'version' => (string) config('tasks.version', '2.0.0'),
-        ]);
+        ])->header('Cache-Control', 'no-store');
     }
 }

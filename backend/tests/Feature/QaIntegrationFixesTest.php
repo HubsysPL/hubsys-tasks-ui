@@ -159,3 +159,23 @@ it('reports release version 2.0.0 on /api/health and accepts trusted proxy origi
         ->assertForbidden()
         ->assertJsonPath('error', 'csrf_origin_mismatch');
 });
+
+it('caches /api/auth/providers publicly without session cookies and keeps /api/health uncached', function (): void {
+    $providers = $this->getJson('/api/auth/providers')->assertOk();
+
+    $cacheControl = (string) $providers->headers->get('Cache-Control');
+    expect($cacheControl)->toContain('public');
+    expect($cacheControl)->toContain('max-age=300');
+    expect($providers->headers->getCookies())->toBeEmpty();
+
+    $etag = $providers->headers->get('ETag');
+    expect($etag)->not->toBeNull();
+
+    $this->withHeaders(['If-None-Match' => (string) $etag])
+        ->getJson('/api/auth/providers')
+        ->assertStatus(304);
+
+    $health = $this->getJson('/api/health')->assertOk();
+    expect((string) $health->headers->get('Cache-Control'))->toContain('no-store');
+    expect($health->headers->getCookies())->toBeEmpty();
+});

@@ -9,6 +9,7 @@ interface Props {
   authConfig: AuthProvidersConfig | null;
   authError?: string | null;
   onLogin: (redirectUrl?: string) => void;
+  onBackToLanding?: () => void;
 }
 
 const PROVIDER_STYLE: Record<string, { icon: string; className: string }> = {
@@ -19,7 +20,7 @@ const PROVIDER_STYLE: Record<string, { icon: string; className: string }> = {
   facebook: { icon: 'f',  className: 'bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl transition' },
 };
 
-export function LoginGate({ user, authChecked, authConfig, authError, onLogin }: Props) {
+export function LoginGate({ user, authChecked, authConfig, authError, onLogin, onBackToLanding }: Props) {
   const [keyInput, setKeyInput] = useState('');
 
   if (authChecked && (user || (authConfig?.mode === 'selfhosted' && authConfig?.open_mode))) {
@@ -108,6 +109,25 @@ export function LoginGate({ user, authChecked, authConfig, authError, onLogin }:
                 ? 'OAuth 2.0 · Logowanie wyłącznie kontem Hubsys WDO'
                 : 'OAuth 2.0 / OIDC · Bezpieczne logowanie Open-Core'}
             </p>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-3 text-xs">
+              {onBackToLanding && (
+                <button
+                  type="button"
+                  onClick={onBackToLanding}
+                  className="text-slate-500 hover:text-slate-800 font-semibold transition cursor-pointer"
+                >
+                  ← Strona główna
+                </button>
+              )}
+              <a
+                href="https://docs.hubsys.pl/tasks/introduction"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-hubsys-action hover:underline font-semibold"
+              >
+                Dokumentacja (docs.hubsys.pl) ↗
+              </a>
+            </div>
           </>
         ) : (
           <>

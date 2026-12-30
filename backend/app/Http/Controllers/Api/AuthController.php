@@ -65,18 +65,25 @@ class AuthController extends Controller
         return response()->json(['data' => null]);
     }
 
-    public function providers(): JsonResponse
+    public function providers(Request $request): JsonResponse
     {
         $mode = AppMode::current();
-
-        return response()->json([
+        $payload = [
             'data' => [
                 'mode' => $mode->value,
                 'open_mode' => $mode->isSelfHosted() && (bool) config('tasks.open_mode'),
                 'api_key_login' => true,
                 'providers' => $this->registry->availableProviders(),
             ],
-        ]);
+        ];
+
+        $etag = '"'.sha1((string) json_encode($payload)).'"';
+        $response = response()->json($payload);
+        $response->setEtag($etag);
+        $response->headers->set('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
+        $response->isNotModified($request);
+
+        return $response;
     }
 
     public function identities(): JsonResponse
