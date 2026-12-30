@@ -25,6 +25,7 @@ interface Props {
   onReload: () => void;
   onNewTask: () => void;
   onOpenProfile: () => void;
+  onOpenNotifications: () => void;
   onOpenProjects: () => void;
   onOpenMembers: () => void;
   onOpenApiKeys: () => void;
@@ -53,6 +54,7 @@ export function AppHeader({
   onReload,
   onNewTask,
   onOpenProfile,
+  onOpenNotifications,
   onOpenProjects,
   onOpenMembers,
   onOpenApiKeys,
@@ -230,6 +232,9 @@ export function AppHeader({
                       <div className="py-1">
                         <button type="button" onClick={() => { onOpenProfile(); setUserMenuOpen(false); }} className="w-full text-left px-3.5 py-2 hover:bg-slate-50 flex items-center gap-2.5 text-slate-700 font-medium">
                           <span>👤</span><span>Mój profil i tożsamości</span>
+                        </button>
+                        <button type="button" onClick={() => { onOpenNotifications(); setUserMenuOpen(false); }} className="w-full text-left px-3.5 py-2 hover:bg-slate-50 flex items-center gap-2.5 text-slate-700 font-medium">
+                          <span>🔔</span><span>Powiadomienia Hubsys Flow</span>
                         </button>
                         <button type="button" onClick={() => { onOpenProjects(); setUserMenuOpen(false); }} className="w-full text-left px-3.5 py-2 hover:bg-slate-50 flex items-center gap-2.5 text-slate-700 font-medium">
                           <span>📁</span><span>Projekty <span className="ml-auto text-[10px] text-slate-400">({projects.length})</span></span>

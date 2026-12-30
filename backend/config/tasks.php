@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'version' => env('TASKS_VERSION', '2.0.0'),
     'mode' => env('APP_MODE', 'selfhosted'), // selfhosted | saas
     'open_mode' => (bool) env('TASKS_OPEN_MODE', false),
     'default_organization_slug' => env('TASKS_DEFAULT_ORG_SLUG', 'default'),
@@ -18,5 +19,9 @@ return [
     'attachments' => [
         'disk' => env('TASKS_ATTACHMENTS_DISK', 'local'),
         'max_size_kb' => (int) env('TASKS_ATTACHMENT_MAX_KB', 10240),
+    ],
+    'notifications' => [
+        'flow_enabled' => filter_var(env('TASKS_FLOW_NOTIFICATIONS', true), FILTER_VALIDATE_BOOLEAN),
+        'default_flow_target' => env('TASKS_FLOW_DEFAULT_TARGET'),
     ],
 ];

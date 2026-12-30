@@ -11,6 +11,7 @@ use App\Models\TaskLink;
 use App\Models\TaskNote;
 use App\Models\TimeEntry;
 use App\Models\User;
+use App\Services\Notifications\FlowNotificationService;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -21,6 +22,7 @@ class TaskService
         private readonly TenantContext $tenant,
         private readonly TaskKeyGenerator $keyGenerator,
         private readonly AuditService $audit,
+        private readonly FlowNotificationService $flowNotifications,
     ) {}
 
     public function list(array $filters = []): Collection
@@ -84,6 +86,7 @@ class TaskService
             $task->load(['project', 'assignees'])->loadCount('attachments');
 
             $this->audit->record('task.created', 'task', $task->id, null, $task->only(['key', 'title', 'status', 'priority']));
+            $this->flowNotifications->notifyTaskCreated($task);
 
             return $task;
         });
@@ -92,6 +95,9 @@ class TaskService
     public function update(Task $task, array $data): Task
     {
         $before = $task->only(['title', 'status', 'priority', 'project_id', 'assignee_name']);
+        $previousStatus = $task->status instanceof TaskStatus
+            ? $task->status
+            : (TaskStatus::tryFrom((string) $task->status) ?? TaskStatus::Todo);
 
         if (isset($data['project'])) {
             $project = Project::query()->where('slug', $data['project'])->orWhere('id', $data['project'])->first();
@@ -123,6 +129,7 @@ class TaskService
         $task->load(['project', 'assignees'])->loadCount('attachments');
 
         $this->audit->record('task.updated', 'task', $task->id, $before, $task->only(['title', 'status', 'priority', 'project_id', 'assignee_name']));
+        $this->flowNotifications->notifyTaskStatusChanged($task, $previousStatus);
 
         return $task;
     }
@@ -146,6 +153,7 @@ class TaskService
         ]);
 
         $this->audit->record('task.note_added', 'task', $task->id, null, ['note_id' => $note->id]);
+        $this->flowNotifications->notifyTaskNoteAdded($task, $note);
 
         return $note;
     }
@@ -235,6 +243,7 @@ class TaskService
         $task->load(['project', 'assignees']);
 
         $this->audit->record('task.assigned', 'task', $task->id, null, ['user_id' => $user->id]);
+        $this->flowNotifications->notifyTaskAssigned($task, $user);
 
         return $task;
     }

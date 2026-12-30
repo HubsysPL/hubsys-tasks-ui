@@ -40,23 +40,27 @@ jobs:
         env:
           VERSION: ${{ steps.release.outputs.version }}
 
-      - run: npm ci
+      - name: Install frontend dependencies
+        run: npm ci --legacy-peer-deps
 
       - name: Build WebUI
         run: npm run build
 
-      - name: Package homelab bundle
+      - name: Package Open-Core release bundle (Docker Compose + CLI + MCP + WebUI)
         env:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
           STAGE="$(mktemp -d)"
-          mkdir -p "$STAGE/tasks-ui"
-          cp -a dist "$STAGE/tasks-ui/dist"
-          cp -a deploy/supabase/provision.sh "$STAGE/tasks-ui/provision.sh"
-          cp -a api/api_router.php.template "$STAGE/tasks-ui/api_router.php.template"
-          cp -a bin/tasks "$STAGE/tasks-ui/tasks"
-          cp -a bin/tasks_mcp_server.py "$STAGE/tasks-ui/tasks_mcp_server.py"
-          tar -czf "hubsys-tasks-v${VERSION}.tar.gz" -C "$STAGE" tasks-ui
+          mkdir -p "$STAGE/hubsys-tasks-v${VERSION}/bin" "$STAGE/hubsys-tasks-v${VERSION}/backend"
+          cp -a dist "$STAGE/hubsys-tasks-v${VERSION}/dist"
+          cp -a docker-compose.yml "$STAGE/hubsys-tasks-v${VERSION}/docker-compose.yml"
+          cp -a backend/.env.example "$STAGE/hubsys-tasks-v${VERSION}/backend/.env.example"
+          cp -a bin/tasks "$STAGE/hubsys-tasks-v${VERSION}/bin/tasks"
+          cp -a bin/lib "$STAGE/hubsys-tasks-v${VERSION}/bin/lib"
+          cp -a bin/tasks_mcp_server.py "$STAGE/hubsys-tasks-v${VERSION}/bin/tasks_mcp_server.py"
+          cp -a README.md "$STAGE/hubsys-tasks-v${VERSION}/README.md"
+          if [ -f CHANGELOG.md ]; then cp -a CHANGELOG.md "$STAGE/hubsys-tasks-v${VERSION}/CHANGELOG.md"; fi
+          tar -czf "hubsys-tasks-v${VERSION}.tar.gz" -C "$STAGE" "hubsys-tasks-v${VERSION}"
 
       - name: Publish release
         env:
@@ -64,13 +68,12 @@ jobs:
           TAG: ${{ steps.release.outputs.tag }}
           VERSION: ${{ steps.release.outputs.version }}
         run: |
-          NOTES=$(git log --pretty=format:"* %s" "$TAG"^.."$TAG" 2>/dev/null || git log -1 --pretty=format:"* %s")
-          gh release create "$TAG" "hubsys-tasks-v${VERSION}.tar.gz" \
-            --title "$TAG" \
-            --notes "${NOTES}
-
-            \`\`\`bash
-            tar -xzf hubsys-tasks-v${VERSION}.tar.gz
-            cd tasks-ui && sudo bash provision.sh
-            \`\`\`" \
-            || gh release upload "$TAG" "hubsys-tasks-v${VERSION}.tar.gz" --clobber
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "hubsys-tasks-v${VERSION}.tar.gz" --clobber
+          else
+            NOTES=$(git log --pretty=format:"* %s" "$TAG"^.."$TAG" 2>/dev/null || git log -1 --pretty=format:"* %s")
+            BODY=$(printf '%s\n\n### Quickstart (Docker Compose)\n```bash\ndocker pull ghcr.io/hubsyspl/hubsys-tasks:%s\ndocker compose up -d\n```\n' "$NOTES" "$VERSION")
+            gh release create "$TAG" "hubsys-tasks-v${VERSION}.tar.gz" \
+              --title "Hubsys Tasks ${TAG}" \
+              --notes "$BODY"
+          fi

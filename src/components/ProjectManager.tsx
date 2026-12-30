@@ -242,8 +242,14 @@ export function ProjectManager({ projects, onCreate, onUpdate, onDelete, onShare
                 <input type="email" value={form.contact_email || ''} onChange={e => setForm(f => ({ ...f, contact_email: e.target.value }))} className="input" />
               </div>
               <div className="col-span-2">
-                <label className="label">Matrix Room ID (np. !VHbpbxPKBsAyBEkqHD:flow.hubsys.pl)</label>
-                <input type="text" value={form.matrix_room_id || ''} onChange={e => setForm(f => ({ ...f, matrix_room_id: e.target.value }))} className="input font-mono" />
+                <label className="label">Pokój Hubsys Flow (ID konwersacji / kanału powiadomień projektu)</label>
+                <input
+                  type="text"
+                  value={form.matrix_room_id || ''}
+                  onChange={e => setForm(f => ({ ...f, matrix_room_id: e.target.value }))}
+                  placeholder="np. ID konwersacji grupowej Hubsys Flow lub @odbiorca"
+                  className="input font-mono"
+                />
               </div>
               <div className="col-span-2">
                 <label className="label">Projekt nadrzędny (pod-projekt)</label>

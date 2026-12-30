@@ -7,6 +7,7 @@ use App\Models\Task;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use RuntimeException;
 
 class AttachmentService
 {
@@ -24,6 +25,10 @@ class AttachmentService
         $filename = $ext !== '' ? "{$storedName}.{$ext}" : $storedName;
 
         $path = $file->storeAs($directory, $filename, $disk);
+
+        if (! is_string($path) || $path === '') {
+            throw new RuntimeException("Failed to store attachment on disk [{$disk}].");
+        }
 
         $attachment = $task->attachments()->create([
             'organization_id' => $task->organization_id,

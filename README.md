@@ -136,13 +136,16 @@ Start the stack:
 # 4. Start the containers (uses ghcr.io/hubsyspl/hubsys-tasks:latest or local build)
 docker compose up -d
 
-# 5. Verify health
+# Optional: enable Redis for sessions and cache
+CACHE_STORE=redis SESSION_DRIVER=redis docker compose --profile redis up -d
+
+# 5. Verify health (default host port: APP_PORT=8080)
 curl -fsS http://localhost:8080/api/health
 ```
 
-> **Tip:** To pull the prebuilt image directly without building locally:
+> **Tip:** To pull a pinned release image directly without building locally:
 > ```bash
-> docker pull ghcr.io/hubsyspl/hubsys-tasks:latest
+> docker pull ghcr.io/hubsyspl/hubsys-tasks:2.0.0
 > ```
 
 ---
@@ -168,8 +171,12 @@ All backend settings are documented in [`backend/.env.example`](backend/.env.exa
 | `TASKS_AUTO_JOIN_DEFAULT_ORG` | `false` | Automatically add new users to the default organization |
 | `TASKS_ALLOWED_ORIGINS` | *(empty)* | Comma-separated allowed `Origin` values for cookie-authenticated mutations |
 | `TASKS_ATTACHMENTS_DISK` | `local` | Laravel filesystem disk for task attachments (`local`, `s3`) |
+| `TASKS_ATTACHMENT_MAX_KB` | `10240` | Maximum attachment upload size in KB |
+| `APP_PORT` / `PORT` | `8080` | Published host port (`docker-compose.yml`) / internal container HTTP port |
+| `RUN_MIGRATIONS` / `OPTIMIZE_ON_BOOT` | `true` / `true` | Container entrypoint flags to run `migrate --force` and warm Laravel caches on boot |
+| `DB_WAIT_TIMEOUT` | `30` | Seconds the container entrypoint waits for PostgreSQL readiness before migrating |
 
-### Database, Cache & Sessions
+### Database, Cache, Sessions & Object Storage
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
@@ -183,6 +190,9 @@ All backend settings are documented in [`backend/.env.example`](backend/.env.exa
 | `CACHE_STORE` | `database` | Cache backend (`database`, `redis`, `file`) |
 | `QUEUE_CONNECTION` | `database` | Queue backend (`database`, `redis`, `sync`) |
 | `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` | `127.0.0.1` / `6379` / `null` | Optional Redis connection settings |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | *(empty)* | Credentials for S3 / Cloudflare R2 when `TASKS_ATTACHMENTS_DISK=s3` |
+| `AWS_BUCKET` / `AWS_ENDPOINT` | *(empty)* | Target S3 / R2 bucket name and endpoint URL |
+| `AWS_DEFAULT_REGION` / `AWS_USE_PATH_STYLE_ENDPOINT` | `auto` / `true` | S3 / R2 region and path-style endpoint flag |
 
 ### Authentication Providers
 
@@ -220,7 +230,7 @@ Works with Authentik, Authelia, Keycloak, Zitadel, Pocket ID, and any OIDC-compl
 | `WDO_BASE_URI` | `https://wdo.hubsys.pl` | Public WDO URL used for browser redirects |
 | `WDO_INTERNAL_URL` | `https://wdo.hubsys.pl` | Internal URL for server-to-server token exchange |
 | `WDO_USER_ENDPOINT` | `/api/v1/user` | User profile endpoint path |
-| `WDO_SCOPES` | `"read profile"` | Requested WDO scopes |
+| `WDO_SCOPES` | `"profile.read hids.read"` | Requested WDO scopes |
 | `WDO_USE_PKCE` | `false` | Enable PKCE for WDO flows |
 | `WDO_VERIFY_SSL` | `true` | Verify TLS certificates |
 
@@ -400,6 +410,7 @@ cd backend
 
 ---
 
-## License
+## Changelog & License
 
-Hubsys Tasks is open-source software licensed under the **MIT License**. See [`LICENSE`](LICENSE) for full details.
+- Release history is tracked in [`CHANGELOG.md`](CHANGELOG.md).
+- Hubsys Tasks is open-source software licensed under the **MIT License**. See [`LICENSE`](LICENSE) for full details.

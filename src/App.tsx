@@ -19,6 +19,7 @@ import { TeamMembersBar } from './components/layout/TeamMembersBar';
 import { BoardToolbar } from './components/layout/BoardToolbar';
 import { TaskListView } from './components/board/TaskListView';
 import { UserProfileModal } from './components/modals/UserProfileModal';
+import { FlowNotificationsModal } from './components/modals/FlowNotificationsModal';
 import { PendingInvitationsModal } from './components/modals/PendingInvitationsModal';
 
 function getShareTokenFromUrl(): string | null {
@@ -74,6 +75,7 @@ export default function App() {
   const [showProjects, setShowProjects] = useState(false);
   const [showMembers, setShowMembers] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
+  const [showNotifications, setShowNotifications] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [showApiKeys, setShowApiKeys] = useState(false);
   const [showDocs, setShowDocs] = useState(false);
@@ -225,6 +227,7 @@ export default function App() {
         onReload={reload}
         onNewTask={() => { setOpenTask(null); setIsNewModal(true); }}
         onOpenProfile={() => setShowProfile(true)}
+        onOpenNotifications={() => setShowNotifications(true)}
         onOpenProjects={() => setShowProjects(true)}
         onOpenMembers={() => setShowMembers(true)}
         onOpenApiKeys={() => setShowApiKeys(true)}
@@ -343,10 +346,16 @@ export default function App() {
           authConfig={authConfig}
           activeOrganization={activeOrganization}
           onRefreshAuth={refreshAuth}
+          onOpenNotifications={() => setShowNotifications(true)}
           onOpenApiKeys={() => setShowApiKeys(true)}
           onClose={() => setShowProfile(false)}
         />
       )}
+
+      <FlowNotificationsModal
+        isOpen={showNotifications}
+        onClose={() => setShowNotifications(false)}
+      />
 
       <PendingInvitationsModal
         invitations={pendingInvitations}

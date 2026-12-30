@@ -125,3 +125,37 @@ it('supports adding organization member by email and full invitation lifecycle',
     expect($invitee->fresh()->belongsToOrganization($org))->toBeTrue();
     expect($invitee->fresh()->roleIn($org))->toBe(OrganizationRole::Admin);
 });
+
+it('reports release version 2.0.0 on /api/health and accepts trusted proxy origin headers', function (): void {
+    $this->getJson('/api/health')
+        ->assertOk()
+        ->assertJsonPath('ok', true)
+        ->assertJsonPath('version', '2.0.0');
+
+    $owner = User::factory()->create(['name' => 'Proxy Owner', 'email' => 'owner@proxy.test']);
+    $org = Organization::query()->create(['name' => 'Proxy Org', 'slug' => 'proxy-org', 'is_personal' => true]);
+    $org->users()->attach($owner->id, ['role' => OrganizationRole::Owner->value]);
+
+    // Behind Cloudflare Proxy + Traefik/Caddy: Origin matching X-Forwarded-Host is accepted
+    $this->actingAs($owner, 'web')
+        ->withHeaders([
+            'X-Organization' => $org->id,
+            'X-Forwarded-Proto' => 'https',
+            'X-Forwarded-Host' => 'tasks.hubsys.pl',
+            'Origin' => 'https://tasks.hubsys.pl',
+        ])
+        ->postJson('/api/projects', ['slug' => 'proxy-ok', 'name' => 'Proxy OK', 'prefix' => 'PRX'])
+        ->assertCreated();
+
+    // Cross-origin mutation with session cookie is still blocked
+    $this->actingAs($owner, 'web')
+        ->withHeaders([
+            'X-Organization' => $org->id,
+            'X-Forwarded-Proto' => 'https',
+            'X-Forwarded-Host' => 'tasks.hubsys.pl',
+            'Origin' => 'https://evil.example',
+        ])
+        ->postJson('/api/projects', ['slug' => 'proxy-bad', 'name' => 'Proxy Bad', 'prefix' => 'BAD'])
+        ->assertForbidden()
+        ->assertJsonPath('error', 'csrf_origin_mismatch');
+});

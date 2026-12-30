@@ -11,6 +11,7 @@ import {
   CreatedApiKey,
   SearchResult,
   AuthProvidersConfig,
+  FlowNotificationPreferences,
   OrganizationSummary,
   OrganizationMember,
   OrganizationRole,
@@ -324,5 +325,21 @@ export const api = {
   public: {
     getProject: (token: string) =>
       req<{ data: PublicProjectData }>(`/public/project/${encodeURIComponent(token)}`).then(r => r.data),
+  },
+
+  notifications: {
+    get: () =>
+      req<{ data: FlowNotificationPreferences }>(`/notifications/preferences`).then(r => r.data),
+
+    update: (data: { flow_enabled?: boolean; flow_target?: string | null; flow_events?: string[] }) =>
+      req<{ data: FlowNotificationPreferences }>(`/notifications/preferences`, {
+        method: 'PATCH',
+        body: JSON.stringify(data),
+      }).then(r => r.data),
+
+    testFlow: () =>
+      req<{ ok: boolean; target?: string | null; error?: string }>(`/notifications/flow/test`, {
+        method: 'POST',
+      }),
   },
 };

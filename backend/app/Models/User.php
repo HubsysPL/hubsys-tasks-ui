@@ -20,6 +20,9 @@ class User extends Authenticatable
         'password',
         'avatar_url',
         'is_superadmin',
+        'flow_notifications_enabled',
+        'flow_target',
+        'flow_events',
     ];
 
     protected $hidden = [
@@ -33,6 +36,8 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'is_superadmin' => 'boolean',
+            'flow_notifications_enabled' => 'boolean',
+            'flow_events' => 'array',
         ];
     }
 
@@ -76,5 +81,51 @@ class User extends Authenticatable
     public function belongsToOrganization(Organization|string $organization): bool
     {
         return $this->roleIn($organization) !== null;
+    }
+
+    public function wdoHid(): ?string
+    {
+        $identity = $this->relationLoaded('identities')
+            ? $this->identities->firstWhere('provider', 'wdo')
+            : $this->identities()->where('provider', 'wdo')->first();
+
+        $hid = is_string($identity?->hid) ? trim($identity->hid) : '';
+
+        return $hid !== '' ? $hid : null;
+    }
+
+    public function wantsFlowEvent(string $event): bool
+    {
+        if ($this->flow_notifications_enabled === false) {
+            return false;
+        }
+
+        if ($this->flow_events === null) {
+            return true;
+        }
+
+        return in_array($event, $this->flow_events, true);
+    }
+
+    public function resolveFlowTarget(): ?string
+    {
+        $custom = is_string($this->flow_target) ? trim($this->flow_target) : '';
+        if ($custom !== '') {
+            return $custom;
+        }
+
+        $hid = $this->wdoHid();
+        if ($hid !== null) {
+            $digits = preg_replace('/\D+/', '', $hid);
+            if ($digits !== null && strlen($digits) === 10) {
+                return 'hid:'.$digits;
+            }
+
+            return $hid;
+        }
+
+        $email = is_string($this->email) ? trim($this->email) : '';
+
+        return $email !== '' ? strtolower($email) : null;
     }
 }

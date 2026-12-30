@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\AttachmentController;
 use App\Http\Controllers\Api\AuditLogController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\HealthController;
+use App\Http\Controllers\Api\NotificationSettingsController;
 use App\Http\Controllers\Api\OAuthController;
 use App\Http\Controllers\Api\OrganizationController;
 use App\Http\Controllers\Api\ProjectController;
@@ -51,6 +52,10 @@ Route::middleware(['auth.api:required', 'session.origin'])->group(function (): v
     Route::get('/invitations/mine', [ProjectInvitationController::class, 'mine']);
     Route::post('/invitations/{invitation}/accept', [ProjectInvitationController::class, 'accept']);
     Route::post('/invitations/{invitation}/decline', [ProjectInvitationController::class, 'decline']);
+
+    Route::get('/notifications/preferences', [NotificationSettingsController::class, 'show']);
+    Route::patch('/notifications/preferences', [NotificationSettingsController::class, 'update']);
+    Route::post('/notifications/flow/test', [NotificationSettingsController::class, 'testFlow']);
 });
 
 // Tenant-scoped API endpoints (strictly isolated by active organization)

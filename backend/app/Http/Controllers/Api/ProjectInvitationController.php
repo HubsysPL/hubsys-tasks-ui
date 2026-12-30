@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Project;
 use App\Models\ProjectInvitation;
 use App\Models\User;
+use App\Services\Notifications\FlowNotificationService;
 use App\Services\OrganizationService;
 use App\Services\TenantContext;
 use Illuminate\Http\JsonResponse;
@@ -19,6 +20,7 @@ class ProjectInvitationController extends Controller
     public function __construct(
         private readonly TenantContext $tenant,
         private readonly OrganizationService $organizations,
+        private readonly FlowNotificationService $flowNotifications,
     ) {}
 
     public function mine(): JsonResponse
@@ -34,8 +36,9 @@ class ProjectInvitationController extends Controller
             ->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))
             ->where(function ($query) use ($user): void {
                 $matched = false;
-                if ($user->hid !== null && $user->hid !== '') {
-                    $query->where('invitee_hid', $user->hid);
+                $userHid = $user->wdoHid();
+                if ($userHid !== null && $userHid !== '') {
+                    $query->where('invitee_hid', $userHid);
                     $matched = true;
                 }
                 if ($user->email !== null && $user->email !== '') {
@@ -162,6 +165,8 @@ class ProjectInvitationController extends Controller
             'expires_at' => now()->addDays(14),
         ]);
 
+        $this->flowNotifications->notifyProjectInvitation($invitation);
+
         return response()->json([
             'data' => [
                 'id' => $invitation->id,
@@ -204,8 +209,9 @@ class ProjectInvitationController extends Controller
             ->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))
             ->where(function ($query) use ($user): void {
                 $matched = false;
-                if ($user->hid !== null && $user->hid !== '') {
-                    $query->where('invitee_hid', $user->hid);
+                $userHid = $user->wdoHid();
+                if ($userHid !== null && $userHid !== '') {
+                    $query->where('invitee_hid', $userHid);
                     $matched = true;
                 }
                 if ($user->email !== null && $user->email !== '') {

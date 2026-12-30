@@ -10,6 +10,7 @@ interface Props {
   authConfig: AuthProvidersConfig | null;
   activeOrganization: OrganizationSummary | null;
   onRefreshAuth: () => Promise<void>;
+  onOpenNotifications: () => void;
   onOpenApiKeys: () => void;
   onClose: () => void;
 }
@@ -27,6 +28,7 @@ export function UserProfileModal({
   authConfig,
   activeOrganization,
   onRefreshAuth,
+  onOpenNotifications,
   onOpenApiKeys,
   onClose,
 }: Props) {
@@ -161,14 +163,24 @@ export function UserProfileModal({
           </div>
         )}
 
-        <button
-          type="button"
-          onClick={() => { onClose(); onOpenApiKeys(); }}
-          className="w-full py-2 px-3 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl text-xs font-bold text-amber-900 flex items-center justify-center gap-2 transition-all cursor-pointer"
-        >
-          <span>🔑</span>
-          <span>Zarządzaj kluczami API i tokenami AI</span>
-        </button>
+        <div className="space-y-2">
+          <button
+            type="button"
+            onClick={() => { onClose(); onOpenNotifications(); }}
+            className="w-full py-2 px-3 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl text-xs font-bold text-blue-900 flex items-center justify-center gap-2 transition-all cursor-pointer"
+          >
+            <span>🔔</span>
+            <span>Powiadomienia Hubsys Flow</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => { onClose(); onOpenApiKeys(); }}
+            className="w-full py-2 px-3 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl text-xs font-bold text-amber-900 flex items-center justify-center gap-2 transition-all cursor-pointer"
+          >
+            <span>🔑</span>
+            <span>Zarządzaj kluczami API i tokenami AI</span>
+          </button>
+        </div>
       </div>
     </div>
   );

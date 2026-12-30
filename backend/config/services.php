@@ -30,9 +30,16 @@ return [
         'base_uri' => rtrim((string) env('WDO_BASE_URI', 'https://wdo.hubsys.pl'), '/'),
         'internal_url' => rtrim((string) env('WDO_INTERNAL_URL', env('WDO_BASE_URI', 'https://wdo.hubsys.pl')), '/'),
         'user_endpoint' => env('WDO_USER_ENDPOINT', '/api/v1/user'),
-        'scopes' => array_values(array_filter(preg_split('/[\s,]+/', (string) env('WDO_SCOPES', 'read profile')) ?: [])),
+        'scopes' => array_values(array_filter(preg_split('/[\s,]+/', (string) env('WDO_SCOPES', 'profile.read hids.read')) ?: [])),
         'use_pkce' => (bool) env('WDO_USE_PKCE', false),
         'verify_ssl' => filter_var(env('WDO_VERIFY_SSL', true), FILTER_VALIDATE_BOOLEAN),
+    ],
+
+    'hns' => [
+        'url' => rtrim((string) env('HNS_BASE_URL', env('HNS_URL', '')), '/'),
+        'key' => (string) env('HNS_API_KEY', ''),
+        'brand' => (string) env('HNS_BRAND', 'hubsys'),
+        'timeout' => (int) env('HNS_TIMEOUT', 4),
     ],
 
     'oidc' => [

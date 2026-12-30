@@ -12,7 +12,7 @@ class HealthController extends Controller
         return response()->json([
             'ok' => true,
             'mode' => config('tasks.mode'),
-            'version' => '2.0.0-alpha',
+            'version' => (string) config('tasks.version', '2.0.0'),
         ]);
     }
 }

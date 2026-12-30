@@ -129,6 +129,15 @@ export interface AuthProvidersConfig {
   providers: AuthProviderOption[];
 }
 
+export interface FlowNotificationPreferences {
+  flow_enabled: boolean;
+  flow_target: string | null;
+  resolved_target: string | null;
+  flow_events: string[];
+  available_events: string[];
+  hns_configured: boolean;
+}
+
 export interface TeamMember {
   id: number | string;
   project_slug: string;
