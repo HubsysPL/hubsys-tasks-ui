@@ -1,12 +1,12 @@
 export interface TaskNote {
-  id: number;
+  id: number | string;
   task_id: string;
   note: string;
   created_at: string;
 }
 
 export interface Attachment {
-  id: number;
+  id: number | string;
   task_id: string;
   filename: string;
   mime_type: string;
@@ -17,6 +17,7 @@ export interface Attachment {
 
 export interface Task {
   id: string;
+  key?: string;
   project: string;
   title: string;
   description: string | null;
@@ -48,21 +49,23 @@ export interface TaskLink {
 }
 
 export const LINK_TYPE_META: Record<TaskLink['link_type'], { label: string; arrow: string; color: string }> = {
-  blocks:      { label: 'blokuje',   arrow: '→', color: 'bg-rose-100 text-rose-700' },
+  blocks:      { label: 'blokuje',         arrow: '→', color: 'bg-rose-100 text-rose-700' },
   blocked_by:  { label: 'blokowany przez', arrow: '←', color: 'bg-rose-100 text-rose-700' },
-  relates_to:  { label: 'powiązane', arrow: '↔', color: 'bg-slate-100 text-slate-700' },
-  duplicates:  { label: 'duplikat',  arrow: '=', color: 'bg-amber-100 text-amber-700' },
+  relates_to:  { label: 'powiązane',       arrow: '↔', color: 'bg-slate-100 text-slate-700' },
+  duplicates:  { label: 'duplikat',        arrow: '=', color: 'bg-amber-100 text-amber-700' },
 };
 
 export interface Assignee {
-  id: number;
+  id: number | string;
   name: string;
   role: string;
+  avatar_url?: string | null;
 }
 
 export type ProjectStatus = 'planning' | 'active' | 'archived';
 
 export interface Project {
+  id?: string;
   slug: string;
   name: string;
   prefix: string;
@@ -76,34 +79,95 @@ export interface Project {
   contact_email?: string | null;
   matrix_room_id?: string | null;
   sort_order?: number;
-  parent_slug?: string | null; // pod-projekt: parent project
+  parent_slug?: string | null;
   sprint_deadline?: string | null;
   task_count: number;
   done_count: number;
 }
 
 export type MemberRole = 'lead' | 'member';
+export type OrganizationRole = 'owner' | 'admin' | 'member' | 'viewer';
+
+export interface OrganizationSummary {
+  id: string;
+  name: string;
+  slug: string;
+  plan?: string;
+  crf_company_id?: string | null;
+  is_personal?: boolean;
+  role?: OrganizationRole;
+  created_at?: string | null;
+}
+
+export interface OrganizationMember {
+  id: string;
+  name: string;
+  email: string | null;
+  avatar_url?: string | null;
+  role: OrganizationRole;
+  joined_at?: string | null;
+}
+
+export interface UserIdentitySummary {
+  id: string;
+  provider: string;
+  hid?: string | null;
+  email?: string | null;
+  created_at?: string | null;
+}
+
+export interface AuthProviderOption {
+  id: string;
+  label: string;
+  redirect_url: string;
+}
+
+export interface AuthProvidersConfig {
+  mode: 'saas' | 'selfhosted';
+  open_mode: boolean;
+  api_key_login: boolean;
+  providers: AuthProviderOption[];
+}
 
 export interface TeamMember {
-  id: number;
+  id: number | string;
   project_slug: string;
   name: string;
   role: MemberRole;
   task_count: number;
+  avatar_url?: string | null;
+  email?: string | null;
+}
+
+export interface PendingInvitation {
+  id: number | string;
+  project_slug: string;
+  project_name: string;
+  project_prefix: string;
+  inviter_name: string | null;
+  role: string;
+  message: string | null;
+  created_at?: string;
+  expires_at?: string;
 }
 
 export interface AuthUser {
-  id: number;
+  id: number | string;
   name: string;
-  email: string;
+  email: string | null;
   first_name?: string;
   last_name?: string;
   hid?: string | null;
-  wdo_user_id?: number | null;
+  wdo_user_id?: number | string | null;
   avatar_url?: string | null;
   role?: string;
+  is_superadmin?: boolean;
   team_member_id?: number | null;
   source?: string;
+  mode?: 'saas' | 'selfhosted';
+  active_organization_id?: string | null;
+  organizations?: OrganizationSummary[];
+  identities?: UserIdentitySummary[];
   expires_at?: number | null;
 }
 
@@ -112,7 +176,7 @@ export type TaskStatus = 'TODO' | 'IN_PROGRESS' | 'REVIEW' | 'BLOCKED' | 'DONE';
 export type TaskPriority = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
 
 export interface ApiKey {
-  id: number;
+  id: number | string;
   agent_name: string;
   key_prefix: string;
   created_at: string;
@@ -148,7 +212,7 @@ export const STATUS_META: Record<TaskStatus, { label: string; color: string; dot
   IN_PROGRESS: { label: 'W toku',       color: 'text-blue-700',   dot: 'bg-blue-500' },
   REVIEW:      { label: 'Recenzja',     color: 'text-violet-700', dot: 'bg-violet-500' },
   BLOCKED:     { label: 'Zablokowane',  color: 'text-rose-700',   dot: 'bg-rose-500' },
-  DONE:        { label: 'Ukończone',    color: 'text-emerald-700',dot: 'bg-emerald-500' },
+  DONE:        { label: 'Ukończone',    color: 'text-emerald-700', dot: 'bg-emerald-500' },
 };
 
 export const PRIORITY_META: Record<TaskPriority, { label: string; badge: string }> = {
@@ -161,19 +225,19 @@ export const PRIORITY_META: Record<TaskPriority, { label: string; badge: string 
 export const STATUS_ORDER: TaskStatus[] = ['TODO', 'IN_PROGRESS', 'REVIEW', 'BLOCKED', 'DONE'];
 
 export const COLOR_CLASSES: Record<string, { active: string; pill: string; dot: string }> = {
-  blue:    { active: 'bg-blue-100 text-blue-700 border-blue-200',    pill: 'bg-blue-50 text-blue-700 border-blue-200',    dot: 'bg-blue-500' },
+  blue:    { active: 'bg-blue-100 text-blue-700 border-blue-200',       pill: 'bg-blue-50 text-blue-700 border-blue-200',       dot: 'bg-blue-500' },
   emerald: { active: 'bg-emerald-100 text-emerald-700 border-emerald-200', pill: 'bg-emerald-50 text-emerald-700 border-emerald-200', dot: 'bg-emerald-500' },
-  amber:   { active: 'bg-amber-100 text-amber-700 border-amber-200',   pill: 'bg-amber-50 text-amber-700 border-amber-200',   dot: 'bg-amber-500' },
-  violet:  { active: 'bg-violet-100 text-violet-700 border-violet-200',  pill: 'bg-violet-50 text-violet-700 border-violet-200',  dot: 'bg-violet-500' },
-  rose:    { active: 'bg-rose-100 text-rose-700 border-rose-200',    pill: 'bg-rose-50 text-rose-700 border-rose-200',    dot: 'bg-rose-500' },
-  slate:   { active: 'bg-slate-200 text-slate-700 border-slate-300',  pill: 'bg-slate-100 text-slate-600 border-slate-200',  dot: 'bg-slate-400' },
-  cyan:    { active: 'bg-cyan-100 text-cyan-700 border-cyan-200',    pill: 'bg-cyan-50 text-cyan-700 border-cyan-200',    dot: 'bg-cyan-500' },
-  red:     { active: 'bg-red-100 text-red-700 border-red-200',      pill: 'bg-red-50 text-red-700 border-red-200',      dot: 'bg-red-500' },
+  amber:   { active: 'bg-amber-100 text-amber-700 border-amber-200',    pill: 'bg-amber-50 text-amber-700 border-amber-200',    dot: 'bg-amber-500' },
+  violet:  { active: 'bg-violet-100 text-violet-700 border-violet-200', pill: 'bg-violet-50 text-violet-700 border-violet-200', dot: 'bg-violet-500' },
+  rose:    { active: 'bg-rose-100 text-rose-700 border-rose-200',       pill: 'bg-rose-50 text-rose-700 border-rose-200',       dot: 'bg-rose-500' },
+  slate:   { active: 'bg-slate-200 text-slate-700 border-slate-300',    pill: 'bg-slate-100 text-slate-600 border-slate-200',   dot: 'bg-slate-400' },
+  cyan:    { active: 'bg-cyan-100 text-cyan-700 border-cyan-200',       pill: 'bg-cyan-50 text-cyan-700 border-cyan-200',       dot: 'bg-cyan-500' },
+  red:     { active: 'bg-red-100 text-red-700 border-red-200',          pill: 'bg-red-50 text-red-700 border-red-200',          dot: 'bg-red-500' },
   orange:  { active: 'bg-orange-100 text-orange-700 border-orange-200', pill: 'bg-orange-50 text-orange-700 border-orange-200', dot: 'bg-orange-500' },
-  lime:    { active: 'bg-lime-100 text-lime-700 border-lime-200',    pill: 'bg-lime-50 text-lime-700 border-lime-200',    dot: 'bg-lime-500' },
-  teal:    { active: 'bg-teal-100 text-teal-700 border-teal-200',    pill: 'bg-teal-50 text-teal-700 border-teal-200',    dot: 'bg-teal-500' },
+  lime:    { active: 'bg-lime-100 text-lime-700 border-lime-200',       pill: 'bg-lime-50 text-lime-700 border-lime-200',       dot: 'bg-lime-500' },
+  teal:    { active: 'bg-teal-100 text-teal-700 border-teal-200',       pill: 'bg-teal-50 text-teal-700 border-teal-200',       dot: 'bg-teal-500' },
   indigo:  { active: 'bg-indigo-100 text-indigo-700 border-indigo-200', pill: 'bg-indigo-50 text-indigo-700 border-indigo-200', dot: 'bg-indigo-500' },
-  pink:    { active: 'bg-pink-100 text-pink-700 border-pink-200',    pill: 'bg-pink-50 text-pink-700 border-pink-200',    dot: 'bg-pink-500' },
+  pink:    { active: 'bg-pink-100 text-pink-700 border-pink-200',       pill: 'bg-pink-50 text-pink-700 border-pink-200',       dot: 'bg-pink-500' },
 };
 
 const FALLBACK_COLOR = { active: 'bg-slate-200 text-slate-700 border-slate-300', pill: 'bg-slate-100 text-slate-600 border-slate-200', dot: 'bg-slate-400' };

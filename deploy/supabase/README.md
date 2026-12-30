@@ -48,25 +48,23 @@ Przez GUI Proxmox (https://192.168.100.2:8006):
 ### 2. Provision skrypt (na LXC)
 
 ```bash
-# Skopiuj pliki z /home/lukasz/herd-sites/hubsys-tasks-ui/deploy/bundle-src/ na LXC
-scp -r bundle-src root@192.168.100.50:/tmp/
+# Skopiuj pliki z repozytorium (bin/tasks, api/api_router.php.template, deploy/supabase/) na LXC
+scp bin/tasks api/api_router.php.template deploy/supabase/provision.sh deploy/supabase/migrate-sqlite-to-pg.php root@192.168.100.50:/tmp/
 
 # Na LXC:
 mkdir -p /opt/hubsys-tasks
-cp /tmp/bundle-src/tasks /opt/hubsys-tasks/tasks
-cp /tmp/bundle-src/tasks-pg /opt/hubsys-tasks/tasks-pg
-cp /tmp/bundle-src/api_router.php.template /opt/hubsys-tasks/api_router.php.template
-cp -r /tmp/bundle-src/tasks-ui /opt/hubsys-tasks/tasks-ui
-cp /tmp/bundle-src/migrate-sqlite-to-pg.php /opt/hubsys-tasks/migrate-sqlite-to-pg.php
+cp /tmp/tasks /opt/hubsys-tasks/tasks
+cp /tmp/api_router.php.template /opt/hubsys-tasks/api_router.php.template
+cp /tmp/migrate-sqlite-to-pg.php /opt/hubsys-tasks/migrate-sqlite-to-pg.php
 
 # Uruchom provision Supabase:
-bash /tmp/bundle-src/provision.sh tasks.hub.lan api.tasks.hub.lan
+bash /tmp/provision.sh tasks.hub.lan api.tasks.hub.lan
 ```
 
-Lub pobrany ręcznie:
+Lub skopiuj wybrane pliki:
 ```bash
-scp root@192.168.100.50:/home/lukasz/herd-sites/hubsys-tasks-ui/deploy/supabase/provision.sh /tmp/
-scp root@192.168.100.50:/home/lukasz/herd-sites/hubsys-tasks-ui/deploy/supabase/migrate-sqlite-to-pg.php /opt/hubsys-tasks/
+scp deploy/supabase/provision.sh root@192.168.100.50:/tmp/
+scp deploy/supabase/migrate-sqlite-to-pg.php root@192.168.100.50:/opt/hubsys-tasks/
 bash /tmp/provision.sh
 ```
 
@@ -88,8 +86,8 @@ docker compose ps
 
 Pobierz aktualną bazę SQLite:
 ```bash
-# Z tej maszyny (192.168.100.9) - wyślij SQLite na LXC:
-scp /home/lukasz/.hubsys-tasks/tasks.db root@192.168.100.50:/tmp/tasks-old.db
+# Z maszyny lokalnej — wyślij SQLite na LXC:
+scp ~/.hubsys-tasks/tasks.db root@192.168.100.50:/tmp/tasks-old.db
 ```
 
 Na LXC uruchom migrację:
@@ -130,7 +128,7 @@ Lub przez wrapper (łatwiejsze):
 
 ### 5. Stary SQLite (rollback safety)
 
-`/home/lukasz/.hubsys-tasks/tasks.db` na tej maszynie pozostaje nienaruszony jako backup.
+`~/.hubsys-tasks/tasks.db` na maszynie lokalnej pozostaje nienaruszony jako backup.
 CLI domyślnie używa SQLite (gdy brak `TASKS_DB_PG_DSN`), więc możesz swobodnie przełączać.
 
 ### 6. Tasks-UI (osobny deploy)
@@ -146,10 +144,10 @@ npm ci --omit=dev
 
 ## Pliki zmienione
 
-- `/home/lukasz/.local/bin/tasks` — CLI: auto-detect PG/SQLite (env vars), zachowany SQLite fallback
-- `/home/lukasz/.local/bin/tasks-pg` — wrapper CLI dla PG (workaround dla clearenv PHP)
-- `/home/lukasz/.local/share/tasks/api_router.php.template` — API: auto-detect PG/SQLite
-- `/home/lukasz/herd-sites/hubsys-tasks-ui/deploy/supabase/`:
+- `bin/tasks` (instalowany np. jako `~/.local/bin/tasks`) — CLI: auto-detect PG/SQLite (env vars), zachowany SQLite fallback
+- `bin/tasks_mcp_server.py` — serwer MCP (StdIO) dla agentów AI
+- `api/api_router.php.template` — API: auto-detect PG/SQLite
+- `deploy/supabase/`:
   - `provision.sh` — provision LXC (Docker + Supabase + tasks-api)
   - `migrate-sqlite-to-pg.php` — skrypt migracji danych
   - `README.md` — ten plik

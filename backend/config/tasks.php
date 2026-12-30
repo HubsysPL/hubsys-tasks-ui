@@ -1,0 +1,22 @@
+<?php
+
+return [
+    'mode' => env('APP_MODE', 'selfhosted'), // selfhosted | saas
+    'open_mode' => (bool) env('TASKS_OPEN_MODE', false),
+    'default_organization_slug' => env('TASKS_DEFAULT_ORG_SLUG', 'default'),
+    'frontend_url' => rtrim((string) env('TASKS_FRONTEND_URL', '/'), '/') ?: '/',
+    'api_key_prefix' => 'htk_',
+    'auth' => [
+        'first_user_superadmin' => (bool) env('TASKS_FIRST_USER_SUPERADMIN', true),
+        'auto_create_personal_org' => (bool) env('TASKS_AUTO_CREATE_PERSONAL_ORG', true),
+        'auto_join_default_org' => (bool) env('TASKS_AUTO_JOIN_DEFAULT_ORG', false),
+        'allowed_origins' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('TASKS_ALLOWED_ORIGINS', ''))
+        ))),
+    ],
+    'attachments' => [
+        'disk' => env('TASKS_ATTACHMENTS_DISK', 'local'),
+        'max_size_kb' => (int) env('TASKS_ATTACHMENT_MAX_KB', 10240),
+    ],
+];

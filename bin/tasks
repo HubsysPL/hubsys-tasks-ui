@@ -14,7 +14,7 @@ const TASKS_VERSION = '1.1.3';
 // Config file fallback: ~/.config/tasks/config.php (dla kontenerów gdzie env nie przechodzi)
 $_userHome = getenv('HOME') ?: (getenv('USERPROFILE') ?: (function_exists('posix_getpwuid') && function_exists('posix_geteuid') ? (posix_getpwuid(posix_geteuid())['dir'] ?? sys_get_temp_dir()) : sys_get_temp_dir()));
 $_cfgFile = $_userHome . '/.config/tasks/config.php';
-if (file_exists($_cfgFile) && !getenv('TASKS_DB_PG_DSN')) {
+if (file_exists($_cfgFile) && !getenv('TASKS_DB_PG_DSN') && !getenv('TASKS_DB')) {
     require $_cfgFile;
 }
 $pgDsn    = getenv('TASKS_DB_PG_DSN') ?: (getenv('PG_DSN') ?: '');
@@ -37,7 +37,7 @@ if ($usePg) {
         ]);
     } catch (Throwable $e) {
         fwrite(STDERR, "Błąd połączenia z PostgreSQL (TASKS_DB_PG_DSN): " . $e->getMessage() . PHP_EOL);
-        fwrite(STDERR, "Odmowa cichego fallbacku do lokalnego SQLite — źródło prawdy to PG na 192.168.100.50:5433." . PHP_EOL);
+        fwrite(STDERR, "Odmowa cichego fallbacku do lokalnego SQLite — źródło prawdy to skonfigurowany PostgreSQL (TASKS_DB_PG_DSN)." . PHP_EOL);
         exit(1);
     }
 }
@@ -277,6 +277,7 @@ function c(string $text, string $color = 'white', bool $bold = false): string
 function detectCurrentProject(): string
 {
     $cwd = getcwd() ?: '';
+    if (strpos($cwd, 'hubsys-tasks') !== false) return 'tasks';
     if (strpos($cwd, 'hubsys-stream') !== false) return 'stream';
     if (strpos($cwd, 'portal-panstwowy') !== false) return 'portal';
     if (strpos($cwd, 'nexabank') !== false) return 'nexa';
@@ -286,9 +287,26 @@ function detectCurrentProject(): string
     return 'hubsys';
 }
 
-function getProjectPrefix(string $project): string
+function getProjectPrefix(string $project, ?PDO $db = null): string
 {
+    $slug = strtolower(trim($project));
+    if ($db !== null && $slug !== '') {
+        try {
+            $stmt = $db->prepare('SELECT prefix FROM projects WHERE LOWER(slug) = :slug LIMIT 1');
+            $stmt->execute(['slug' => $slug]);
+            $row = $stmt->fetch();
+            if ($row && !empty($row['prefix'])) {
+                return strtoupper((string) $row['prefix']);
+            }
+        } catch (Throwable $e) {
+            // fallback to static map below
+        }
+    }
+
     $map = [
+        'tasks' => 'TAS',
+        'hubsys-tasks' => 'TAS',
+        'hubsys-tasks-ui' => 'TAS',
         'hubsys' => 'HUB',
         'portal' => 'POR',
         'portal-panstwowy' => 'POR',
@@ -297,11 +315,12 @@ function getProjectPrefix(string $project): string
         'offerino' => 'OFF',
         'stream' => 'STR',
         'hubsys-stream' => 'STR',
+        'self-checkout' => 'SEL',
         'infra' => 'INF',
         'flow' => 'FLW',
-        'general' => 'GEN'
+        'general' => 'GEN',
     ];
-    return $map[strtolower($project)] ?? 'HUB';
+    return $map[$slug] ?? 'HUB';
 }
 
 function defaultProjects(): array
@@ -678,27 +697,32 @@ function addTask(PDO $db, array $args): void
     $priority = 'MEDIUM';
     $tags = '';
     $desc = '';
+    $branch = null;
     $parentId = null;
     $estimateMin = null;
 
     for ($i = 0; $i < count($args); $i++) {
         $arg = $args[$i];
         if (str_starts_with($arg, '--project=')) {
-            $project = explode('=', $arg)[1];
+            $project = explode('=', $arg, 2)[1];
         } elseif ($arg === '-p' && isset($args[$i + 1])) {
             $project = $args[++$i];
         } elseif (str_starts_with($arg, '--priority=')) {
-            $priority = strtoupper(explode('=', $arg)[1]);
+            $priority = strtoupper(explode('=', $arg, 2)[1]);
         } elseif ($arg === '--high' || $arg === '-h') {
             $priority = 'HIGH';
         } elseif ($arg === '--critical' || $arg === '-c') {
             $priority = 'CRITICAL';
         } elseif (str_starts_with($arg, '--tag=') || str_starts_with($arg, '--tags=')) {
-            $tags = explode('=', $arg)[1];
-        } elseif (str_starts_with($arg, '--desc=') || str_starts_with($arg, '-d=')) {
-            $desc = explode('=', $arg)[1];
-        } elseif ($arg === '-d' && isset($args[$i + 1])) {
+            $tags = explode('=', $arg, 2)[1];
+        } elseif (str_starts_with($arg, '--description=') || str_starts_with($arg, '--desc=') || str_starts_with($arg, '-d=')) {
+            $desc = explode('=', $arg, 2)[1];
+        } elseif (($arg === '--description' || $arg === '--desc' || $arg === '-d') && isset($args[$i + 1])) {
             $desc = $args[++$i];
+        } elseif (str_starts_with($arg, '--branch=')) {
+            $branch = explode('=', $arg, 2)[1];
+        } elseif ($arg === '--branch' && isset($args[$i + 1])) {
+            $branch = $args[++$i];
         } elseif (str_starts_with($arg, '--parent=')) {
             $parentId = strtoupper(explode('=', $arg, 2)[1]);
         } elseif (str_starts_with($arg, '--estimate=')) {
@@ -726,10 +750,10 @@ function addTask(PDO $db, array $args): void
         }
     }
 
-    $prefix = getProjectPrefix($project);
+    $prefix = getProjectPrefix($project, $db);
     $id = generateNextId($db, $prefix);
 
-    $stmt = $db->prepare("INSERT INTO tasks (id, project, title, description, status, priority, tags, parent_id, estimate_min, due_date) VALUES (:id, :project, :title, :description, 'TODO', :priority, :tags, :parent_id, :estimate_min, :due_date)");
+    $stmt = $db->prepare("INSERT INTO tasks (id, project, title, description, status, priority, tags, branch, parent_id, estimate_min, due_date) VALUES (:id, :project, :title, :description, 'TODO', :priority, :tags, :branch, :parent_id, :estimate_min, :due_date)");
     $stmt->execute([
         'id' => $id,
         'project' => strtolower($project),
@@ -737,6 +761,7 @@ function addTask(PDO $db, array $args): void
         'description' => $desc,
         'priority' => $priority,
         'tags' => $tags,
+        'branch' => $branch,
         'parent_id' => $parentId,
         'estimate_min' => $estimateMin,
         'due_date' => $dueDate ?? null
@@ -1866,9 +1891,7 @@ function buildApiRouter(): string
     $candidates = [
         $_userHome . '/.local/share/tasks/api_router.php.template',
         '/usr/local/share/tasks/api_router.php.template',
-        dirname(__DIR__) . '/share/tasks/api_router.php.template',
         dirname(__DIR__) . '/api/api_router.php.template',
-        dirname(__DIR__) . '/deploy/bundle-src/api_router.php.template',
         dirname(__DIR__) . '/api_router.php.template',
     ];
     $template = null;

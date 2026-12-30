@@ -186,8 +186,8 @@ const ENDPOINTS: Endpoint[] = [
     responseExample: {
       data: {
         id: 1,
-        name: 'Lukasz',
-        email: 'lukasz@hubsys.pl',
+        name: 'Jan Kowalski',
+        email: 'dev@example.com',
         role: 'admin',
         source: 'oauth'
       }
@@ -295,7 +295,8 @@ export function ApiDocsModal({ isOpen, onClose }: Props) {
   });
 
   function copySnippet(endpoint: Endpoint, index: number) {
-    const curl = `curl -X ${endpoint.method} "https://tasks.hub.lan${endpoint.path}" \\\n  -H "Authorization: Bearer YOUR_HTK_TOKEN" \\\n  -H "Content-Type: application/json"${endpoint.bodyExample ? ` \\\n  -d '${JSON.stringify(endpoint.bodyExample)}'` : ''}`;
+    const baseUrl = typeof window !== 'undefined' ? window.location.origin : 'https://tasks.example.com';
+    const curl = `curl -X ${endpoint.method} "${baseUrl}${endpoint.path}" \\\n  -H "Authorization: Bearer YOUR_HTK_TOKEN" \\\n  -H "Content-Type: application/json"${endpoint.bodyExample ? ` \\\n  -d '${JSON.stringify(endpoint.bodyExample)}'` : ''}`;
     navigator.clipboard.writeText(curl);
     setCopiedIndex(index);
     setTimeout(() => setCopiedIndex(null), 2000);

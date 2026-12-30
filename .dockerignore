@@ -1,9 +1,48 @@
-node_modules
-dist
+# Version control & CI
 .git
+.gitignore
 .github
-*.md
-.env*
+
+# Editor & OS artifacts
 .DS_Store
 .vscode
 .idea
+*.swp
+*.swo
+
+# Local environment & secrets (never bake into image)
+.env
+.env.*
+backend/.env
+backend/.env.*
+
+# Frontend dependencies & build outputs
+node_modules
+dist
+*.tsbuildinfo
+npm-debug.log*
+
+# Backend dependencies, caches, runtime artifacts & tests
+backend/vendor
+backend/node_modules
+backend/tests
+backend/.phpunit.cache
+backend/storage/logs/*
+backend/storage/framework/cache/data/*
+backend/storage/framework/sessions/*
+backend/storage/framework/views/*
+backend/storage/app/*
+backend/bootstrap/cache/*.php
+backend/database/*.sqlite
+backend/database/*.sqlite-*
+
+# Legacy/non-Docker directories and docs
+api
+bin
+deploy/caddy
+deploy/coolify
+deploy/supabase
+deploy/tasks-bot
+deploy/technitium
+*.md
+*.tar.gz

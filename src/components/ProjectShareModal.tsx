@@ -14,6 +14,7 @@ export const ProjectShareModal: React.FC<Props> = ({ project, onClose }) => {
   const [label, setLabel] = useState('');
   const [expiresDays, setExpiresDays] = useState<number | null>(30);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadShares = async () => {
@@ -51,12 +52,10 @@ export const ProjectShareModal: React.FC<Props> = ({ project, onClose }) => {
   };
 
   const handleDelete = async (shareId: string) => {
-    if (!window.confirm('Czy na pewno chcesz odwołać ten link? Klient natychmiast utraci dostęp.')) {
-      return;
-    }
     try {
       await api.shares.delete(project.slug, shareId);
       setShares(prev => prev.filter(s => s.id !== shareId));
+      setConfirmDeleteId(null);
     } catch (err: any) {
       setError(err.message || 'Nie udało się usunąć linku');
     }
@@ -236,13 +235,30 @@ export const ProjectShareModal: React.FC<Props> = ({ project, onClose }) => {
                       >
                         ↗
                       </a>
-                      <button
-                        onClick={() => handleDelete(s.id)}
-                        className="text-xs text-rose-400 hover:text-rose-300 p-1.5 hover:bg-rose-500/10 rounded-lg transition-colors"
-                        title="Odwołaj dostęp"
-                      >
-                        🗑️
-                      </button>
+                      {confirmDeleteId === s.id ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            onClick={() => handleDelete(s.id)}
+                            className="text-xs px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold"
+                          >
+                            Odwołaj
+                          </button>
+                          <button
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="text-xs px-2 py-1 rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700"
+                          >
+                            Anuluj
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          onClick={() => setConfirmDeleteId(s.id)}
+                          className="text-xs text-rose-400 hover:text-rose-300 p-1.5 hover:bg-rose-500/10 rounded-lg transition-colors"
+                          title="Odwołaj dostęp"
+                        >
+                          🗑️
+                        </button>
+                      )}
                     </div>
                   </div>
                 );

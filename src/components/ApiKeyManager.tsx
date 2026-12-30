@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { ApiKey, CreatedApiKey } from '../types';
 import { api } from '../api';
+import { formatShortDateTime } from '../utils';
+import { InlineConfirm } from './common/InlineConfirm';
 
 interface Props {
   isOpen: boolean;
@@ -23,6 +25,7 @@ export function ApiKeyManager({ isOpen, onClose }: Props) {
 
   // Filter
   const [filter, setFilter] = useState<'all' | 'active' | 'revoked'>('all');
+  const [pendingAction, setPendingAction] = useState<{ kind: 'revoke' | 'delete'; id: number | string; name: string } | null>(null);
 
   async function loadKeys() {
     setLoading(true);
@@ -67,25 +70,19 @@ export function ApiKeyManager({ isOpen, onClose }: Props) {
     }
   }
 
-  async function handleRevoke(id: number, name: string) {
-    if (!confirm(`Czy na pewno chcesz unieważnić klucz dla "${name}"? Żadne narzędzie używające tego klucza nie będzie mogło się już połączyć.`)) {
-      return;
-    }
+  async function executePendingAction() {
+    if (!pendingAction) return;
+    setError(null);
     try {
-      await api.keys.revoke(id);
+      if (pendingAction.kind === 'revoke') {
+        await api.keys.revoke(pendingAction.id);
+      } else {
+        await api.keys.delete(pendingAction.id);
+      }
+      setPendingAction(null);
       await loadKeys();
-    } catch (err: any) {
-      alert('Błąd unieważniania klucza: ' + err.message);
-    }
-  }
-
-  async function handleDelete(id: number, name: string) {
-    if (!confirm(`Usunąć wpis klucza "${name}" z historii?`)) return;
-    try {
-      await api.keys.delete(id);
-      await loadKeys();
-    } catch (err: any) {
-      alert('Błąd usuwania klucza: ' + err.message);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Operacja na kluczu API nie powiodła się');
     }
   }
 
@@ -224,7 +221,7 @@ export function ApiKeyManager({ isOpen, onClose }: Props) {
                           mcpServers: {
                             tasks: {
                               command: "python3",
-                              args: ["/home/lukasz/.local/bin/tasks_mcp_server.py"],
+                              args: ["/path/to/tasks_mcp_server.py"],
                               env: { TASKS_API_KEY: createdToken.token }
                             }
                           }
@@ -313,7 +310,7 @@ export function ApiKeyManager({ isOpen, onClose }: Props) {
                     type="text"
                     value={keyName}
                     onChange={e => setKeyName(e.target.value)}
-                    placeholder={keyType === 'agent' ? 'np. antigravity-cli, claude-desktop, cursor' : 'np. laptop-lukasz, ci-runner, backup-script'}
+                    placeholder={keyType === 'agent' ? 'np. antigravity-cli, claude-desktop, cursor' : 'np. my-laptop, ci-runner, backup-script'}
                     className="input w-full !py-2 !text-xs font-medium"
                     required
                   />
@@ -451,12 +448,12 @@ export function ApiKeyManager({ isOpen, onClose }: Props) {
                             )}
                           </div>
                           <div className="flex items-center gap-3 text-[11px] text-slate-400 mt-1 flex-wrap">
-                            <span>Utworzono: {new Date(k.created_at).toLocaleDateString('pl-PL', { year: '2-digit', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' } as any)}</span>
+                            <span>Utworzono: {formatShortDateTime(k.created_at)}</span>
                             <span>•</span>
                             <span>
                               {k.expires_at ? (
                                 <span className={isExpired ? 'text-amber-600 font-medium' : ''}>
-                                  Wygasa: {new Date(k.expires_at).toLocaleDateString('pl-PL', { year: '2-digit', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' } as any)}
+                                  Wygasa: {formatShortDateTime(k.expires_at)}
                                 </span>
                               ) : (
                                 <span>Bezterminowy</span>
@@ -464,12 +461,12 @@ export function ApiKeyManager({ isOpen, onClose }: Props) {
                             </span>
                             <span>•</span>
                             <span>
-                              Ostatnie użycie: {k.last_used_at ? new Date(k.last_used_at).toLocaleDateString('pl-PL', { year: '2-digit', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' } as any) : 'Nigdy'}
+                              Ostatnie użycie: {k.last_used_at ? formatShortDateTime(k.last_used_at) : 'Nigdy'}
                             </span>
                             {k.revoked_at && (
                               <>
                                 <span>•</span>
-                                <span className="text-rose-500">Zrevokowano: {new Date(k.revoked_at).toLocaleDateString('pl-PL', { year: '2-digit', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' } as any)}</span>
+                                <span className="text-rose-500">Zrevokowano: {formatShortDateTime(k.revoked_at)}</span>
                               </>
                             )}
                           </div>
@@ -477,9 +474,16 @@ export function ApiKeyManager({ isOpen, onClose }: Props) {
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                        {k.is_active && !isExpired ? (
+                        {pendingAction?.id === k.id ? (
+                          <InlineConfirm
+                            message={pendingAction.kind === 'revoke' ? `Unieważnić "${k.agent_name}"?` : `Usunąć "${k.agent_name}"?`}
+                            confirmLabel={pendingAction.kind === 'revoke' ? 'Unieważnij' : 'Usuń'}
+                            onCancel={() => setPendingAction(null)}
+                            onConfirm={executePendingAction}
+                          />
+                        ) : k.is_active && !isExpired ? (
                           <button
-                            onClick={() => handleRevoke(k.id, k.agent_name)}
+                            onClick={() => setPendingAction({ kind: 'revoke', id: k.id, name: k.agent_name })}
                             className="px-2.5 py-1 rounded-lg text-xs font-bold text-rose-600 hover:bg-rose-50 border border-rose-200 transition-all"
                             title="Unieważnij ten klucz natychmiast"
                           >
@@ -487,7 +491,7 @@ export function ApiKeyManager({ isOpen, onClose }: Props) {
                           </button>
                         ) : (
                           <button
-                            onClick={() => handleDelete(k.id, k.agent_name)}
+                            onClick={() => setPendingAction({ kind: 'delete', id: k.id, name: k.agent_name })}
                             className="px-2 py-1 rounded-lg text-xs text-slate-400 hover:text-rose-600 hover:bg-slate-100 transition-all"
                             title="Usuń wpis"
                           >

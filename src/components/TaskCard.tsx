@@ -1,5 +1,6 @@
 import { Task, Project, PRIORITY_META, getColorClasses } from '../types';
 import { formatMemberName, parseDeadline } from '../utils';
+import { UserAvatar } from './common/UserAvatar';
 
 // Inline markdown dla tytulow (bezpieczny: najpierw escape)
 export function renderInlineMd(text?: string): string {
@@ -115,14 +116,13 @@ export function TaskCard({ task, projects, onClick, onDragStart, onDragEnd, isDr
           <div className="flex items-center -space-x-1.5 ml-auto">
             {assignees.map(a => {
               const cleanName = formatMemberName(a.name);
-              const initials = cleanName.split(' ').map(p => p[0]).join('').slice(0, 2).toUpperCase() || '👤';
               return (
                 <div
                   key={a.id}
-                  className="w-6 h-6 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-bold text-[10px] flex items-center justify-center border-2 border-white shadow-sm ring-1 ring-slate-100 shrink-0"
+                  className="rounded-full border-2 border-white shadow-sm ring-1 ring-slate-100 shrink-0"
                   title={`${cleanName}${a.role !== 'member' ? ` (${a.role})` : ''}`}
                 >
-                  {initials}
+                  <UserAvatar name={a.name} avatarUrl={a.avatar_url} size="xs" />
                 </div>
               );
             })}

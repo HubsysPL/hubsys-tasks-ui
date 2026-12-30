@@ -41,7 +41,6 @@ jobs:
           VERSION: ${{ steps.release.outputs.version }}
 
       - run: npm ci
-      - run: npm prune --omit=dev --ignore-scripts
 
       - name: Build WebUI
         run: npm run build
@@ -53,9 +52,10 @@ jobs:
           STAGE="$(mktemp -d)"
           mkdir -p "$STAGE/tasks-ui"
           cp -a dist "$STAGE/tasks-ui/dist"
-          for file in provision.sh api_router.php.template tasks; do
-            cp -a "deploy/bundle-src/$file" "$STAGE/tasks-ui/$file"
-          done
+          cp -a deploy/supabase/provision.sh "$STAGE/tasks-ui/provision.sh"
+          cp -a api/api_router.php.template "$STAGE/tasks-ui/api_router.php.template"
+          cp -a bin/tasks "$STAGE/tasks-ui/tasks"
+          cp -a bin/tasks_mcp_server.py "$STAGE/tasks-ui/tasks_mcp_server.py"
           tar -czf "hubsys-tasks-v${VERSION}.tar.gz" -C "$STAGE" tasks-ui
 
       - name: Publish release

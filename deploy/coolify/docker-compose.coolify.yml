@@ -1,0 +1,155 @@
+# ==============================================================================
+# Hubsys Tasks Cloud (SaaS) — Coolify Production Compose Template
+# Target domain: https://tasks.hubsys.pl
+# Notes:
+#   - Coolify reverse proxy (Traefik/Caddy) terminates TLS and routes to port 8080.
+#   - Database (tasks_prod) and Redis (hubsys-redis) are managed shared services
+#     connected over the external Coolify/ecosystem network.
+#   - Secrets MUST be configured in Coolify Environment Variables (never in git).
+# ==============================================================================
+
+services:
+  app:
+    image: ghcr.io/hubsyspl/hubsys-tasks:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    expose:
+      - "8080"
+    environment:
+      # Core SaaS settings
+      APP_NAME: "${APP_NAME:-Hubsys Tasks}"
+      APP_ENV: "production"
+      APP_DEBUG: "false"
+      APP_URL: "${APP_URL:-https://tasks.hubsys.pl}"
+      APP_KEY: "${APP_KEY:?APP_KEY must be set in Coolify}"
+      APP_LOCALE: "${APP_LOCALE:-pl}"
+      APP_FALLBACK_LOCALE: "${APP_FALLBACK_LOCALE:-en}"
+      LOG_CHANNEL: "stderr"
+      LOG_LEVEL: "${LOG_LEVEL:-warning}"
+
+      # Open-Core SaaS enforcement (WDO-only, open mode permanently disabled)
+      APP_MODE: "saas"
+      TASKS_OPEN_MODE: "false"
+      TASKS_DEFAULT_ORG_SLUG: "${TASKS_DEFAULT_ORG_SLUG:-default}"
+      TASKS_FRONTEND_URL: "${TASKS_FRONTEND_URL:-/}"
+      TASKS_FIRST_USER_SUPERADMIN: "false"
+      TASKS_AUTO_CREATE_PERSONAL_ORG: "${TASKS_AUTO_CREATE_PERSONAL_ORG:-true}"
+      TASKS_AUTO_JOIN_DEFAULT_ORG: "false"
+      TASKS_ALLOWED_ORIGINS: "${TASKS_ALLOWED_ORIGINS:-https://tasks.hubsys.pl}"
+      TASKS_ATTACHMENTS_DISK: "${TASKS_ATTACHMENTS_DISK:-s3}"
+      TASKS_ATTACHMENT_MAX_KB: "${TASKS_ATTACHMENT_MAX_KB:-20480}"
+
+      # Hubsys WDO OAuth 2.0 (mandatory in SaaS mode)
+      WDO_CLIENT_ID: "${WDO_CLIENT_ID:?WDO_CLIENT_ID must be set in Coolify}"
+      WDO_CLIENT_SECRET: "${WDO_CLIENT_SECRET:?WDO_CLIENT_SECRET must be set in Coolify}"
+      WDO_REDIRECT_URI: "${WDO_REDIRECT_URI:-https://tasks.hubsys.pl/api/auth/callback/wdo}"
+      WDO_BASE_URI: "${WDO_BASE_URI:-https://wdo.hubsys.pl}"
+      WDO_INTERNAL_URL: "${WDO_INTERNAL_URL:-https://wdo.hubsys.pl}"
+      WDO_USER_ENDPOINT: "${WDO_USER_ENDPOINT:-/api/v1/user}"
+      WDO_SCOPES: "${WDO_SCOPES:-profile.read hids.read}"
+      WDO_USE_PKCE: "${WDO_USE_PKCE:-false}"
+      WDO_VERIFY_SSL: "${WDO_VERIFY_SSL:-true}"
+
+      # Dedicated PostgreSQL database (tasks_prod)
+      DB_CONNECTION: "pgsql"
+      DB_HOST: "${DB_HOST:?DB_HOST must be set in Coolify}"
+      DB_PORT: "${DB_PORT:-5432}"
+      DB_DATABASE: "${DB_DATABASE:-tasks_prod}"
+      DB_USERNAME: "${DB_USERNAME:?DB_USERNAME must be set in Coolify}"
+      DB_PASSWORD: "${DB_PASSWORD:?DB_PASSWORD must be set in Coolify}"
+      DB_SSLMODE: "${DB_SSLMODE:-prefer}"
+
+      # Shared Redis (isolated via dedicated prefix and DB indexes)
+      SESSION_DRIVER: "${SESSION_DRIVER:-redis}"
+      SESSION_LIFETIME: "${SESSION_LIFETIME:-120}"
+      SESSION_ENCRYPT: "true"
+      SESSION_SECURE_COOKIE: "true"
+      SESSION_HTTP_ONLY: "true"
+      SESSION_SAME_SITE: "lax"
+      CACHE_STORE: "${CACHE_STORE:-redis}"
+      QUEUE_CONNECTION: "${QUEUE_CONNECTION:-redis}"
+
+      REDIS_CLIENT: "phpredis"
+      REDIS_HOST: "${REDIS_HOST:?REDIS_HOST must be set in Coolify}"
+      REDIS_PORT: "${REDIS_PORT:-6379}"
+      REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
+      REDIS_PREFIX: "${REDIS_PREFIX:-tasks_prod:}"
+      REDIS_DB: "${REDIS_DB:-2}"
+      REDIS_CACHE_DB: "${REDIS_CACHE_DB:-3}"
+
+      # Cloudflare R2 / S3 object storage for task attachments
+      FILESYSTEM_DISK: "${FILESYSTEM_DISK:-s3}"
+      AWS_ACCESS_KEY_ID: "${AWS_ACCESS_KEY_ID:-}"
+      AWS_SECRET_ACCESS_KEY: "${AWS_SECRET_ACCESS_KEY:-}"
+      AWS_DEFAULT_REGION: "${AWS_DEFAULT_REGION:-auto}"
+      AWS_BUCKET: "${AWS_BUCKET:-}"
+      AWS_ENDPOINT: "${AWS_ENDPOINT:-}"
+      AWS_URL: "${AWS_URL:-}"
+      AWS_USE_PATH_STYLE_ENDPOINT: "${AWS_USE_PATH_STYLE_ENDPOINT:-true}"
+
+      # Ecosystem integrations (Hubsys Notification Service & Hubsys Cap PoW CAPTCHA)
+      HNS_BASE_URL: "${HNS_BASE_URL:-https://hns.hubsys.pl}"
+      HNS_API_KEY: "${HNS_API_KEY:-}"
+      CAP_URL: "${CAP_URL:-https://cap.hubsys.pl}"
+      CAP_SITE_KEY: "${CAP_SITE_KEY:-}"
+      CAP_SECRET: "${CAP_SECRET:-}"
+
+      # Runtime controls
+      RUN_MIGRATIONS: "${RUN_MIGRATIONS:-true}"
+      OPTIMIZE_ON_BOOT: "true"
+    volumes:
+      - tasks_prod_storage:/app/storage/app
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    networks:
+      - coolify
+
+  worker:
+    image: ghcr.io/hubsyspl/hubsys-tasks:${IMAGE_TAG:-latest}
+    profiles: ["worker"]
+    restart: unless-stopped
+    command: ["php", "artisan", "queue:work", "--sleep=3", "--tries=3", "--max-time=3600"]
+    environment:
+      APP_NAME: "${APP_NAME:-Hubsys Tasks}"
+      APP_ENV: "production"
+      APP_DEBUG: "false"
+      APP_URL: "${APP_URL:-https://tasks.hubsys.pl}"
+      APP_KEY: "${APP_KEY:?APP_KEY must be set in Coolify}"
+      APP_MODE: "saas"
+      LOG_CHANNEL: "stderr"
+      LOG_LEVEL: "${LOG_LEVEL:-warning}"
+      RUN_MIGRATIONS: "false"
+      OPTIMIZE_ON_BOOT: "true"
+      DB_CONNECTION: "pgsql"
+      DB_HOST: "${DB_HOST:?DB_HOST must be set in Coolify}"
+      DB_PORT: "${DB_PORT:-5432}"
+      DB_DATABASE: "${DB_DATABASE:-tasks_prod}"
+      DB_USERNAME: "${DB_USERNAME:?DB_USERNAME must be set in Coolify}"
+      DB_PASSWORD: "${DB_PASSWORD:?DB_PASSWORD must be set in Coolify}"
+      CACHE_STORE: "${CACHE_STORE:-redis}"
+      QUEUE_CONNECTION: "${QUEUE_CONNECTION:-redis}"
+      REDIS_CLIENT: "phpredis"
+      REDIS_HOST: "${REDIS_HOST:?REDIS_HOST must be set in Coolify}"
+      REDIS_PORT: "${REDIS_PORT:-6379}"
+      REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
+      REDIS_PREFIX: "${REDIS_PREFIX:-tasks_prod:}"
+      REDIS_DB: "${REDIS_DB:-2}"
+      REDIS_CACHE_DB: "${REDIS_CACHE_DB:-3}"
+      HNS_BASE_URL: "${HNS_BASE_URL:-https://hns.hubsys.pl}"
+      HNS_API_KEY: "${HNS_API_KEY:-}"
+    networks:
+      - coolify
+
+volumes:
+  tasks_prod_storage:
+
+networks:
+  coolify:
+    external: true

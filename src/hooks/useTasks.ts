@@ -1,10 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Task, Stats, Project, TeamMember, AuthUser, MemberRole, ProjectStatus } from '../types';
-import { api, clearApiKey } from '../api';
-
-function hasApiKey(): boolean {
-  try { return !!window.localStorage?.getItem('tasks_api_key'); } catch { return false; }
-}
+import { Task, Stats, Project, TeamMember, MemberRole, OrganizationMember } from '../types';
+import { api } from '../api';
 
 function getInitialProject(): string {
   if (typeof window === 'undefined') return '';
@@ -18,13 +14,24 @@ function getInitialProject(): string {
   return '';
 }
 
-export function useTasks() {
+function mapOrgMembersToTeamMembers(orgMembers: OrganizationMember[]): TeamMember[] {
+  return orgMembers.map((m) => ({
+    id: m.id,
+    project_slug: '',
+    name: m.name,
+    email: m.email,
+    avatar_url: m.avatar_url ?? null,
+    role: m.role === 'owner' || m.role === 'admin' ? 'lead' : 'member',
+    task_count: 0,
+  }));
+}
+
+export function useTasks(activeOrgId: string | null, enabled: boolean) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [stats, setStats] = useState<Stats | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [members, setMembers] = useState<TeamMember[]>([]);
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [authChecked, setAuthChecked] = useState(false);
+  const [orgMembers, setOrgMembers] = useState<OrganizationMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [projectFilter, setProjectFilterState] = useState<string>(getInitialProject);
@@ -47,128 +54,116 @@ export function useTasks() {
     } catch {}
   }, []);
 
-  // Listen to browser Back/Forward (popstate)
   useEffect(() => {
     const onPopState = () => {
       try {
         const url = new URL(window.location.href);
         const p = url.searchParams.get('project') || '';
         setProjectFilterState(p);
-        if (p) {
-          window.localStorage?.setItem('tasks_active_project', p);
-        } else {
-          window.localStorage?.removeItem('tasks_active_project');
-        }
       } catch {}
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Sprawdź status logowania: zawsze przez /api/auth/me (sesja OAuth cookie
-  // LUB Bearer klucz z localStorage). Zero hardcodowania — nieaktualny klucz
-  // (np. po re-login na innym urządzeniu) jest wykrywany i czyszczony.
-  useEffect(() => {
-    api.me()
-      .then((u) => {
-        if (!u) clearApiKey();
-        setUser(u ?? null);
-      })
-      .catch(() => {
-        clearApiKey();
-        setUser(null);
-      })
-      .finally(() => setAuthChecked(true));
-  }, []);
+  const reloadMembers = useCallback(async (project?: string) => {
+    if (activeOrgId) {
+      const fetchedOrgMembers = await api.organizations.members(activeOrgId).catch(() => null);
+      if (fetchedOrgMembers) {
+        setOrgMembers(fetchedOrgMembers);
+        const mapped = mapOrgMembersToTeamMembers(fetchedOrgMembers);
+        setMembers(mapped);
+        return mapped;
+      }
+    }
 
-  const login = useCallback(() => { api.login(); }, []);
-  const logout = useCallback(async () => {
-    await api.logout().catch(() => {});
-    clearApiKey();
-    setUser(null);
-  }, []);
+    const legacyMembers = await api.members(project).catch(() => null);
+    if (legacyMembers && legacyMembers.length > 0) {
+      setMembers(legacyMembers);
+      return legacyMembers;
+    }
+
+    setMembers([]);
+    return [];
+  }, [activeOrgId]);
 
   const load = useCallback(async () => {
+    if (!enabled) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
-      const [list, s, proj, mem] = await Promise.all([
+      const [list, s, proj] = await Promise.all([
         api.listTasks(projectFilter),
         api.stats(),
         api.projects().catch(() => []),
-        api.members().catch(() => []),
       ]);
       setTasks(list);
       setStats(s);
       setProjects(proj);
-      setMembers(mem);
-    } catch (err: any) {
-      setError(err.message || 'Błąd pobierania danych');
+      await reloadMembers();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Błąd pobierania danych');
     } finally {
       setLoading(false);
     }
-  }, [projectFilter]);
+  }, [enabled, projectFilter, activeOrgId, reloadMembers]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+  }, [load]);
 
   const updateStatus = useCallback(async (id: string, status: Task['status']) => {
-    // Optimistic: local first
-    setTasks(prev => prev.map(t => t.id === id ? { ...t, status } : t));
+    setTasks(prev => prev.map(t => (t.id === id ? { ...t, status } : t)));
     try {
       await api.updateTask(id, { status });
-      // Refresh stats in background
-      api.stats().then(s => setStats(s)).catch(() => {});
-    } catch (err: any) {
-      setError(err.message);
-      // Revert on error
+      api.stats().then(setStats).catch(() => {});
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Błąd zmiany statusu');
       await load();
     }
   }, [load]);
 
   const updateTask = useCallback(async (id: string, data: Partial<Task>) => {
     const updated = await api.updateTask(id, data);
-    setTasks(prev => prev.map(t => t.id === id ? updated : t));
-    api.stats().then(s => setStats(s)).catch(() => {});
+    setTasks(prev => prev.map(t => (t.id === id ? updated : t)));
+    api.stats().then(setStats).catch(() => {});
     return updated;
   }, []);
 
   const createTask = useCallback(async (data: Partial<Task>) => {
     const created = await api.createTask(data);
     setTasks(prev => [...prev, created]);
-    api.stats().then(s => setStats(s)).catch(() => {});
+    api.stats().then(setStats).catch(() => {});
     return created;
   }, []);
 
   const deleteTask = useCallback(async (id: string) => {
     await api.deleteTask(id);
     setTasks(prev => prev.filter(t => t.id !== id));
-    api.stats().then(s => setStats(s)).catch(() => {});
+    api.stats().then(setStats).catch(() => {});
   }, []);
 
   const assign = useCallback(async (id: string, member: string) => {
     const updated = await api.assign(id, member);
-    setTasks(prev => prev.map(t => t.id === id ? updated : t));
-    api.members().then(setMembers).catch(() => {});
+    setTasks(prev => prev.map(t => (t.id === id ? updated : t)));
+    reloadMembers().catch(() => {});
     return updated;
-  }, []);
+  }, [reloadMembers]);
 
-  const unassign = useCallback(async (id: string, memberId: number) => {
+  const unassign = useCallback(async (id: string, memberId: number | string) => {
     const updated = await api.unassign(id, memberId);
-    setTasks(prev => prev.map(t => t.id === id ? updated : t));
-    api.members().then(setMembers).catch(() => {});
+    setTasks(prev => prev.map(t => (t.id === id ? updated : t)));
+    reloadMembers().catch(() => {});
     return updated;
-  }, []);
+  }, [reloadMembers]);
 
   const reloadProjects = useCallback(async () => {
     const proj = await api.projects().catch(() => []);
     setProjects(proj);
     return proj;
-  }, []);
-
-  const reloadMembers = useCallback(async (project?: string) => {
-    const mem = await api.members(project).catch(() => []);
-    setMembers(mem);
-    return mem;
   }, []);
 
   const createProject = useCallback(async (data: Parameters<typeof api.createProject>[0]) => {
@@ -180,14 +175,13 @@ export function useTasks() {
 
   const updateProject = useCallback(async (slug: string, data: Parameters<typeof api.updateProject>[1]) => {
     const updated = await api.updateProject(slug, data);
-    setProjects(prev => prev.map(p => p.slug === slug ? updated : p));
+    setProjects(prev => prev.map(p => (p.slug === slug ? updated : p)));
     api.stats().then(setStats).catch(() => {});
     return updated;
   }, []);
 
   const deleteProject = useCallback(async (slug: string) => {
     const result = await api.deleteProject(slug);
-    // Odśwież listę (deaktywowany może nadal istnieć z is_active=false)
     await reloadProjects();
     api.stats().then(setStats).catch(() => {});
     return result;
@@ -199,18 +193,17 @@ export function useTasks() {
     return created;
   }, []);
 
-  const updateMember = useCallback(async (id: number, data: Parameters<typeof api.updateMember>[1]) => {
+  const updateMember = useCallback(async (id: number | string, data: Parameters<typeof api.updateMember>[1]) => {
     const updated = await api.updateMember(id, data);
-    setMembers(prev => prev.map(m => m.id === id ? updated : m));
+    setMembers(prev => prev.map(m => (m.id === id ? updated : m)));
     return updated;
   }, []);
 
-  const deleteMember = useCallback(async (id: number) => {
+  const deleteMember = useCallback(async (id: number | string) => {
     await api.deleteMember(id);
     setMembers(prev => prev.filter(m => m.id !== id));
   }, []);
 
-  // === Subtasks / Links / Time (INF-9, INF-10, INF-11) ===
   const createSubtask = useCallback(async (parentId: string, data: { title: string; priority?: string }) => {
     const created = await api.createSubtask(parentId, data);
     setTasks(prev => [...prev, created]);
@@ -219,35 +212,24 @@ export function useTasks() {
 
   const linkTask = useCallback(async (src: string, target_id: string, type: 'blocks' | 'blocked_by' | 'relates_to' | 'duplicates') => {
     await api.linkTask(src, target_id, type);
-    api.getTask(src).then(t => setTasks(prev => prev.map(x => x.id === src ? t : x))).catch(() => {});
+    api.getTask(src).then(t => setTasks(prev => prev.map(x => (x.id === src ? t : x)))).catch(() => {});
   }, []);
 
   const unlinkTask = useCallback(async (src: string, target: string, type?: string) => {
     await api.unlinkTask(src, target, type);
-    api.getTask(src).then(t => setTasks(prev => prev.map(x => x.id === src ? t : x))).catch(() => {});
+    api.getTask(src).then(t => setTasks(prev => prev.map(x => (x.id === src ? t : x)))).catch(() => {});
   }, []);
 
   const logTime = useCallback(async (id: string, minutes: number, note?: string) => {
     const res = await api.logTime(id, minutes, note);
-    api.getTask(id).then(t => setTasks(prev => prev.map(x => x.id === id ? t : x))).catch(() => {});
+    api.getTask(id).then(t => setTasks(prev => prev.map(x => (x.id === id ? t : x)))).catch(() => {});
     return res;
   }, []);
 
   const getTime = useCallback((id: string) => api.getTime(id), []);
 
-  const acceptInvitation = useCallback(async (id: number) => {
-    await api.invitations.accept(id);
-    await load();
-    await reloadMembers();
-  }, [load, reloadMembers]);
-
-  const declineInvitation = useCallback(async (id: number) => {
-    await api.invitations.decline(id);
-  }, []);
-
   return {
-    tasks, stats, projects, members, loading, error,
-    user, authChecked, login, logout,
+    tasks, stats, projects, members, orgMembers, loading, error,
     projectFilter, setProjectFilter,
     reload: load,
     reloadProjects, reloadMembers,
@@ -256,6 +238,5 @@ export function useTasks() {
     createProject, updateProject, deleteProject,
     createMember, updateMember, deleteMember,
     createSubtask, linkTask, unlinkTask, logTime, getTime,
-    acceptInvitation, declineInvitation,
   };
 }

@@ -1,238 +1,405 @@
-# 𝕳 Hubsys Tasks
+# Hubsys Tasks
 
-> **Ultra-fast, Agent-First Task Manager & Kanban for AI-Assisted Software Engineering Teams**  
-> *CLI • WebUI • MCP • PostgreSQL • Single instance on CT200*
+**Open-source, agent-first task manager and Kanban workspace for software engineering teams.**
+
+Built with a modular **Laravel 13 API (PHP 8.5)** backend, a **React 18 + Vite + Tailwind CSS** frontend, a zero-dependency **CLI**, and a native **Model Context Protocol (MCP)** server for AI coding agents.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Stack](https://img.shields.io/badge/Stack-React_18_%7C_PHP_8.3_%7C_Caddy-6366f1)](#architecture)
+[![Backend](https://img.shields.io/badge/Backend-Laravel_13_%7C_PHP_8.5-FF2D20)](#architecture)
+[![Frontend](https://img.shields.io/badge/Frontend-React_18_%7C_Vite_%7C_Tailwind-38BDF8)](#architecture)
+[![Docker](https://img.shields.io/badge/Container-GHCR-2496ED)](#quickstart-docker-compose)
 
 ---
 
-## 🌟 Highlights
+## Why Hubsys Tasks
 
-- 🤖 **AI-Agent Ready**: Built from the ground up for seamless coordination of parallel AI coding agents (Claude, Cursor, Antigravity, Aider, OpenCode, Junie) with strict task lifecycle tracking (`TODO` → `IN_PROGRESS` → `DONE` / `BLOCKED`).
-- ⚡ **Zero-Lag & Minimal Footprint**: Single-file PHP API router delivering sub-millisecond response times paired with a snappy React 18 + Tailwind Kanban board.
-- 🔄 **Bidirectional CLI ↔ WebUI Sync**: Any action taken in your terminal (`tasks add "..."`, `tasks done <ID>`) is instantly mirrored on the Kanban board and vice versa.
-- 🔌 **Model Context Protocol (MCP)**: First-class MCP toolset for Claude Desktop, Cursor, and agent sidecars.
-- 🗄️ **Single Source of Truth**: One PostgreSQL instance on CT200 (`192.168.100.50:5433`) serves the CLI, the WebUI and the MCP server.
-- 🛡️ **Flexible Security**: Supports Bearer API keys (`htk_...`), OAuth 2.0 / IdP authentication, or open homelab mode.
+- **Open-Core & Self-Hostable (MIT):** Run the complete application on your own infrastructure with a single container image (`ghcr.io/hubsyspl/hubsys-tasks:latest`) and PostgreSQL 16 or SQLite, or use the managed multi-tenant cloud at [tasks.hubsys.pl](https://tasks.hubsys.pl).
+- **Strict Multi-Tenancy:** Every resource is UUID-keyed and isolated per organization via the `X-Organization` header, global tenant scoping, and role-based policies (`owner`, `admin`, `member`, `viewer`).
+- **Flexible Authentication:** Self-hosted deployments support any OIDC / OAuth 2.0 identity provider (Authentik, Authelia, Keycloak, Zitadel, Pocket ID), Google, GitHub, Facebook, optional Hubsys WDO, scoped API keys (`htk_*`), and an optional open mode (`TASKS_OPEN_MODE=true`) for local homelabs.
+- **GDPR-Safe Client Portal:** Share read-only project boards with external clients via token links (`/share/{token}`) — tasks and progress are visible while internal team notes stay private.
+- **Built for AI Coding Agents:** Native CLI (`bin/tasks`) and StdIO MCP server (`bin/tasks_mcp_server.py`) let agents like Claude Code, Cursor, Antigravity, and Aider read context, create tasks, log decisions, and close work without leaving the terminal.
 
 ---
 
-## 📐 Architecture
+## Open-Core Model: Self-Hosted (MIT) vs Cloud (SaaS)
 
-```
+| Feature | Self-Hosted (MIT — Free Forever) | Hubsys Tasks Cloud (`tasks.hubsys.pl`) |
+| :--- | :--- | :--- |
+| **License & Cost** | MIT License, free forever | Managed SaaS for teams & organizations |
+| **Deployment** | Single Docker image (`ghcr.io/hubsyspl/hubsys-tasks:latest`) + `docker compose up -d` | Fully hosted & managed |
+| **Deployment Mode** | `APP_MODE=selfhosted` | `APP_MODE=saas` |
+| **Database** | PostgreSQL 16 or SQLite | Managed PostgreSQL with automated backups |
+| **Authentication** | Generic OIDC / OAuth 2.0 (Authentik, Authelia, Keycloak, Zitadel, Pocket ID), Google, GitHub, Facebook, optional Hubsys WDO | Passwordless Hubsys WDO account (WDO-only) |
+| **Local Homelab Open Mode** | Supported (`TASKS_OPEN_MODE=true`) | Disabled by design |
+| **API Keys (`htk_*`)** | Scoped per organization (SHA-256 hashed) | Scoped per organization (SHA-256 hashed) |
+| **Multi-Tenancy & RBAC** | Full (`owner` / `admin` / `member` / `viewer`) | Full (`owner` / `admin` / `member` / `viewer`) |
+| **Client Portal (GDPR-Safe)** | Included | Included |
+| **CLI & MCP Server** | Included | Included |
+| **Backups, Updates & Support** | Self-managed | Automated backups, upgrades & support |
+
+---
+
+## Architecture
+
+Hubsys Tasks v2 separates the modular REST API, the React SPA, and developer/agent tooling into clean layers:
+
+```text
                       ┌────────────────────────────────────────┐
-                      │            DEVELOPER / AI              │
-                      │  (Terminal, Cursor, Claude, WebUI)     │
-                      └──────────────────┬─────────────────────┘
-                                         │
-                 ┌───────────────────────┴───────────────────────┐
-                 │                                               │
-                 ▼                                               ▼
-      ┌─────────────────────┐                         ┌─────────────────────┐
-      │   CLI Client (PHP)  │                         │   Kanban UI (React) │
-      │     `bin/tasks`     │                         │   `src/` (Vite SPA) │
-      └──────────┬──────────┘                         └──────────┬──────────┘
-                 │                                               │
-                 │ Direct / Local                                │ HTTP / REST (/api)
-                 ▼                                               ▼
-      ┌─────────────────────────────────────────────────────────────────────┐
-      │                      CADDY REVERSE PROXY                            │
-      │              (Static file serving + /api routing)                   │
-      └──────────────────────────────────┬──────────────────────────────────┘
-                                         │
-                                         ▼
-      ┌─────────────────────────────────────────────────────────────────────┐
-      │                    PHP API ROUTER (Backend)                         │
-      │                  `api/api_router.php.template`                      │
-      └──────────────────────────────────┬──────────────────────────────────┘
-                                         │
-                        ┌─────────────────┴─────────────────┐
-                        ▼                                   ▼
-             ┌─────────────────────┐             ┌─────────────────────┐
-             │     PostgreSQL      │             │       SQLite        │
-             │  (CT200 — jedyna    │             │  (tylko testy CLI)  │
-             │     instancja)      │             │                    │
-             └─────────────────────┘             └─────────────────────┘
-
+                      │         DEVELOPERS & AI AGENTS         │
+                      │   WebUI  •  CLI  •  MCP  •  REST API   │
+                      └───────────────────┬────────────────────┘
+                                          │
+          ┌───────────────────────────────┼───────────────────────────────┐
+          │                               │                               │
+          ▼                               ▼                               ▼
+┌───────────────────┐           ┌───────────────────┐           ┌───────────────────┐
+│  WebUI (React 18) │           │  REST API Clients │           │   CLI & MCP       │
+│  src/ (Vite SPA)  │           │  Bearer htk_*     │           │   bin/tasks       │
+│  Kanban + List    │           │  X-Organization   │           │   tasks_mcp_...py │
+└─────────┬─────────┘           └─────────┬─────────┘           └─────────┬─────────┘
+          │                               │                               │
+          └───────────────┬───────────────┘                               │
+                          │ HTTP / REST (/api/*)                          │
+                          ▼                                               │
+┌───────────────────────────────────────────────────┐                     │
+│          Laravel 13 API (backend/, PHP 8.5)       │                     │
+│  • Open-Core Auth (Socialite: OIDC/OAuth2/WDO)    │                     │
+│  • Multi-Tenant Middleware (X-Organization)       │                     │
+│  • UUID Models, Global Scopes & Role Policies     │                     │
+│  • Attachments, Audit Log, GDPR-Safe Shares       │                     │
+└─────────────────────────┬─────────────────────────┘                     │
+                          │                                               │
+                          └───────────────────────┬───────────────────────┘
+                                                  ▼
+                                ┌───────────────────────────────────┐
+                                │    PostgreSQL 16  (or SQLite)     │
+                                │     + Local / S3 Attachments      │
+                                └───────────────────────────────────┘
 ```
+
+### Repository Structure
+
+- **`backend/`** — Modular Laravel 13 API (PHP 8.5): UUID migrations, multi-tenant global scoping (`BelongsToOrganization` + `ResolveOrganization`), role Policies (`owner`, `admin`, `member`, `viewer`), Socialite OAuth/OIDC/WDO authentication, `UserIdentity` account linking, and Pest 4 feature tests.
+- **`src/`** — React 18 + TypeScript + Vite + Tailwind CSS SPA: Kanban board (`@dnd-kit`), List view, `OrganizationSwitcher`, dynamic `LoginGate`, modular `TaskModal` (Markdown descriptions, subtasks, links, notes, time tracking, drag-and-drop attachments), member/invitation manager, API key manager, and GDPR-safe Client Portal.
+- **`bin/`** — Executable PHP CLI (`bin/tasks`) and Python StdIO MCP server (`bin/tasks_mcp_server.py`).
+- **`deploy/`** — Container and deployment templates.
 
 ---
 
-## 🏠 Jedna instancja (CT200)
+## Quickstart (Docker Compose)
 
-Hubsys Tasks działa jako **jedna instancja** na CT200 (`192.168.100.50`):
-
-| Element | Gdzie |
-| :--- | :--- |
-| REST API (PHP router) | `https://tasks.hub.lan/api` — usługa `tasks-api` na porcie 8091 |
-| WebUI (React + Vite) | `https://tasks.hub.lan` — pliki statyczne serwowane przez Caddy |
-| PostgreSQL | `supabase-db` na CT200, port 5433 (kontener) / 5432 (pooler) |
-| CLI i MCP | łączą się wprost z tą bazą przez `~/.config/tasks/config.php` |
-
-Nie ma lokalnych kopii bazy ani drugiego API — CLI, MCP i przeglądarka widzą te same
-zadania. Szczegóły: `docs/` oraz `deploy/`.
-
-### Release na GitHubie
-
-Release powstaje automatycznie po wypchnięciu taga `v*` (workflow `Release` buduje
-WebUI i pakuje bundle homelab `hubsys-tasks-v<wersja>.tar.gz`).
-
-Jeśli w repo nie są włączone Actions (**Settings → Actions → General → Enable
-Actions**), release można odpalić ręcznie: zakładka **Actions → Release → Run
-workflow**, pole `tag` = np. `v1.1.3`.
-
-```sh
-tar -xzf hubsys-tasks-v1.1.3.tar.gz
-cd tasks-ui && sudo bash provision.sh
-```
-
-### Kopia zapasowa
-
-`tasks-pg-backup.timer` na CT200 zapisuje pełny dump PostgreSQL w
-`/var/backups/tasks-pg` (rotacja 30 plików). Druga kopia powstaje na hoście, który
-udostępnia `lerd-rustfs`: cykliczny `tasks-pg-backup-sync.timer` pobiera dump przez
-SSH i wysyła go do bucketu S3 `tasks-pg-backups`. Upload do S3 jest best-effort —
-kopia lokalna powstaje niezależnie od jego dostępności.
-
-## 🚀 Quickstart
-
-Hubsys Tasks runs as a **single instance on CT200** (`192.168.100.50`):
+Run a complete self-hosted stack with PostgreSQL 16 using Docker Compose:
 
 ```bash
-# 1. Clone repository
+# 1. Clone the repository
 git clone https://github.com/HubsysPL/hubsys-tasks-ui.git
 cd hubsys-tasks-ui
 
-# 2. Point the CLI at the CT200 database (single source of truth)
-mkdir -p ~/.config/tasks
-cat > ~/.config/tasks/config.php <<'PHP'
-<?php
-putenv('TASKS_DB_PG_DSN=pgsql:host=192.168.100.50;port=5433;dbname=postgres');
-putenv('TASKS_DB_PG_USER=postgres');
-putenv('TASKS_DB_PG_PASSWORD=<password>');
-PHP
+# 2. Create your environment file from the template
+cp backend/.env.example .env
 
-# 3. Verify
-./bin/tasks list
+# 3. Generate an APP_KEY and configure your URL, DB password, and auth provider
+#    Example key generation:
+echo "APP_KEY=base64:$(openssl rand -base64 32)"
 ```
 
-The WebUI is served by Caddy on CT200 at `https://tasks.hub.lan`, the REST API at `https://tasks.hub.lan/api`.
+Edit `.env` to match your environment:
 
----
+```dotenv
+APP_ENV=production
+APP_DEBUG=false
+APP_URL=https://tasks.example.com
+APP_KEY=base64:replace-with-generated-key
 
-## 💻 CLI Installation & Usage
+APP_MODE=selfhosted
+# For quick local evaluation without an IdP, set TASKS_OPEN_MODE=true
+TASKS_OPEN_MODE=false
 
-The `tasks` CLI is a single, zero-dependency executable script.
+DB_CONNECTION=pgsql
+DB_HOST=postgres
+DB_PORT=5432
+DB_DATABASE=tasks
+DB_USERNAME=tasks
+DB_PASSWORD=change-me-strong-password
 
-### 1. Install CLI locally
+# Configure at least one auth provider (OIDC, Google, GitHub, Facebook, or WDO)
+OIDC_LABEL="SSO"
+OIDC_ISSUER=https://auth.example.com/application/o/tasks/
+OIDC_CLIENT_ID=your-client-id
+OIDC_CLIENT_SECRET=your-client-secret
+OIDC_REDIRECT_URI="${APP_URL}/api/auth/callback/oidc"
+```
+
+Start the stack:
+
 ```bash
-# Make executable and symlink to your PATH:
-chmod +x bin/tasks
-sudo ln -sf "$(pwd)/bin/tasks" /usr/local/bin/tasks
+# 4. Start the containers (uses ghcr.io/hubsyspl/hubsys-tasks:latest or local build)
+docker compose up -d
 
-# Verify installation
-tasks help
+# 5. Verify health
+curl -fsS http://localhost:8080/api/health
 ```
 
-### 2. Common CLI Commands
-
-| Command | Description | Example |
-| :--- | :--- | :--- |
-| `tasks list` | List active tasks across projects | `tasks list --status=TODO,IN_PROGRESS` |
-| `tasks add "Title"` | Create a new task (auto-detects project prefix) | `tasks add "Fix auth cookie header"` |
-| `tasks start <ID>` | Mark task as `IN_PROGRESS` | `tasks start INF-19` |
-| `tasks note <ID> "..."`| Add a breadcrumb / decision log to a task | `tasks note INF-19 "Deployed to CT200"` |
-| `tasks done <ID> "..."`| Mark task as completed with a summary | `tasks done INF-19 "Published to GitHub"` |
-| `tasks block <ID> "..."`| Mark task as blocked with reason | `tasks block INF-19 "Waiting for DNS"` |
-| `tasks subtask <ID> "..."`| Create a subtask linked to parent | `tasks subtask INF-19 "Write unit tests"` |
-| `tasks key create <agent>`| Generate a new API token for an AI agent | `tasks key create antigravity` |
-| `tasks update` | Self-update CLI binary & template to latest release | `tasks update` (or `tasks update --check`) |
-| `tasks version` | Show CLI version, PHP runtime & DB dialect | `tasks version` |
-| `tasks rpc <method> [args]` | Call mRPC management method directly | `tasks rpc system.version` |
+> **Tip:** To pull the prebuilt image directly without building locally:
+> ```bash
+> docker pull ghcr.io/hubsyspl/hubsys-tasks:latest
+> ```
 
 ---
 
-## ⚡ Self-Update & mRPC (Micro-RPC)
+## Configuration & Environment Variables
 
-Hubsys Tasks comes equipped with a lightweight management protocol (**mRPC**) and self-update engine:
+All backend settings are documented in [`backend/.env.example`](backend/.env.example).
 
-### 1. CLI Self-Update
-Upgrade your local installation seamlessly:
-```bash
-# Check if an update is available:
-tasks update --check
-
-# Perform atomic self-update:
-tasks update
-```
-
-### 2. JSON-RPC 2.0 Management API (`POST /api/rpc`)
-Remotely query telemetry or trigger backups from scripts and CI/CD pipelines:
-```bash
-# Query system telemetry
-curl -X POST http://localhost:8080/api/rpc \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer htk_your_key" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"system.version"}'
-
-# Export complete tasks backup
-curl -X POST http://localhost:8080/api/rpc \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer htk_your_key" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tasks.export"}'
-```
-
----
-
-## 🤖 AI Agent Workflow (`AGENTS.md`)
-
-When running AI coding assistants (Claude Code, Antigravity, Cursor Composer, Aider), place this rule in your workspace `AGENTS.md` or system prompt:
-
-```markdown
-### Task tracking is mandatory
-1. Session start: `tasks list` to load board state.
-2. New work: `tasks add "title"` BEFORE starting; use returned ID.
-3. While working: `tasks note <ID> "..."` for decisions, commands, blockers.
-4. Done: `tasks done <ID> "summary"`.
-5. Blocked: `tasks block <ID> "reason"`.
-```
-
----
-
-## ⚙️ Configuration & Environment
+### Core & Open-Core Mode
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `PORT` | `8091` | Port the PHP API router listens on (behind Caddy) |
-| `TASKS_DB` | *(unset)* | Path to a SQLite file — only for throwaway CLI tests |
-| `TASKS_DB_PG_DSN` | *(unset)* | PostgreSQL PDO DSN (CT200: `pgsql:host=192.168.100.50;port=5433;dbname=postgres`) |
-| `TASKS_ATTACHMENTS_DIR` | `/var/lib/tasks-api/attachments` | Writable directory for task attachments |
-| `TASKS_DB_PG_USER`| *(empty)* | PostgreSQL user |
-| `TASKS_DB_PG_PASSWORD` | *(empty)* | PostgreSQL password |
-| `TASKS_AUTH_DISABLED` | `false` | Set to `true` to disable auth gate for local homelabs |
-| `TASKS_BOT_WEBHOOK_SECRET` | *(empty)* | Shared secret for Matrix/Flow bot event notifications |
+| `APP_NAME` | `"Hubsys Tasks"` | Application display name |
+| `APP_ENV` | `local` | Runtime environment (`local`, `production`) |
+| `APP_KEY` | *(required)* | 32-byte Laravel encryption key (`base64:...`) |
+| `APP_URL` | `http://localhost:8000` | Public base URL of your instance |
+| `APP_MODE` | `selfhosted` | Deployment mode: `selfhosted` (MIT) or `saas` (WDO-only) |
+| `TASKS_OPEN_MODE` | `false` | Bypass login gate for trusted local homelabs (ignored in `saas` mode) |
+| `TASKS_DEFAULT_ORG_SLUG` | `default` | Slug of the default organization |
+| `TASKS_FRONTEND_URL` | `/` | Frontend redirect target after OAuth callback |
+| `TASKS_FIRST_USER_SUPERADMIN` | `true` | Promote the first registered user to superadmin (`selfhosted` only) |
+| `TASKS_AUTO_CREATE_PERSONAL_ORG` | `true` | Automatically create a personal organization for new users |
+| `TASKS_AUTO_JOIN_DEFAULT_ORG` | `false` | Automatically add new users to the default organization |
+| `TASKS_ALLOWED_ORIGINS` | *(empty)* | Comma-separated allowed `Origin` values for cookie-authenticated mutations |
+| `TASKS_ATTACHMENTS_DISK` | `local` | Laravel filesystem disk for task attachments (`local`, `s3`) |
+
+### Database, Cache & Sessions
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `DB_CONNECTION` | `sqlite` | Database driver: `pgsql` (recommended for production) or `sqlite` |
+| `DB_HOST` | `127.0.0.1` | PostgreSQL host |
+| `DB_PORT` | `5432` | PostgreSQL port |
+| `DB_DATABASE` | `tasks` | Database name (or SQLite file path) |
+| `DB_USERNAME` | `postgres` | PostgreSQL user |
+| `DB_PASSWORD` | *(empty)* | PostgreSQL password |
+| `SESSION_DRIVER` | `database` | Session storage driver (`database`, `redis`, `file`) |
+| `CACHE_STORE` | `database` | Cache backend (`database`, `redis`, `file`) |
+| `QUEUE_CONNECTION` | `database` | Queue backend (`database`, `redis`, `sync`) |
+| `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` | `127.0.0.1` / `6379` / `null` | Optional Redis connection settings |
+
+### Authentication Providers
+
+#### Generic OIDC / OAuth 2.0 (`APP_MODE=selfhosted`)
+
+Works with Authentik, Authelia, Keycloak, Zitadel, Pocket ID, and any OIDC-compliant IdP. When `OIDC_ISSUER` is set, endpoints are auto-discovered via `.well-known/openid-configuration` (cached); you can also specify explicit endpoint URLs.
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `OIDC_LABEL` | `"SSO (OIDC)"` | Button label rendered in `LoginGate` |
+| `OIDC_ISSUER` | *(empty)* | OIDC issuer base URL for discovery |
+| `OIDC_CLIENT_ID` | *(empty)* | OIDC client ID |
+| `OIDC_CLIENT_SECRET` | *(empty)* | OIDC client secret |
+| `OIDC_REDIRECT_URI` | `${APP_URL}/api/auth/callback/oidc` | OAuth callback URL registered in your IdP |
+| `OIDC_AUTHORIZE_URL` / `OIDC_TOKEN_URL` / `OIDC_USERINFO_URL` | *(empty)* | Optional manual endpoint overrides when discovery is unavailable |
+| `OIDC_SCOPES` | `"openid profile email"` | Requested OAuth scopes |
+| `OIDC_USE_PKCE` | `true` | Enable PKCE (`S256`) |
+| `OIDC_VERIFY_SSL` | `true` | Verify TLS certificates when calling the IdP |
+
+#### Social OAuth Providers (`APP_MODE=selfhosted`)
+
+| Provider | Variables | Callback URI |
+| :--- | :--- | :--- |
+| **Google** | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | `${APP_URL}/api/auth/callback/google` |
+| **GitHub** | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_REDIRECT_URI` | `${APP_URL}/api/auth/callback/github` |
+| **Facebook** | `FACEBOOK_CLIENT_ID`, `FACEBOOK_CLIENT_SECRET`, `FACEBOOK_REDIRECT_URI` | `${APP_URL}/api/auth/callback/facebook` |
+
+#### Hubsys WDO (`APP_MODE=saas` required, `selfhosted` optional)
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `WDO_CLIENT_ID` | *(empty)* | Hubsys WDO OAuth client ID |
+| `WDO_CLIENT_SECRET` | *(empty)* | Hubsys WDO OAuth client secret |
+| `WDO_REDIRECT_URI` | `${APP_URL}/api/auth/callback/wdo` | OAuth callback URL |
+| `WDO_BASE_URI` | `https://wdo.hubsys.pl` | Public WDO URL used for browser redirects |
+| `WDO_INTERNAL_URL` | `https://wdo.hubsys.pl` | Internal URL for server-to-server token exchange |
+| `WDO_USER_ENDPOINT` | `/api/v1/user` | User profile endpoint path |
+| `WDO_SCOPES` | `"read profile"` | Requested WDO scopes |
+| `WDO_USE_PKCE` | `false` | Enable PKCE for WDO flows |
+| `WDO_VERIFY_SSL` | `true` | Verify TLS certificates |
+
+> **Security guarantees:**
+> - In `APP_MODE=saas`, only `wdo` is accepted (`403 provider_not_allowed` for all other providers) and `TASKS_OPEN_MODE` is ignored.
+> - Account linking across providers matches by verified email or explicit link flow (`/api/auth/link/{provider}`), blocking unverified email takeover (`409 unverified_email_conflict`).
 
 ---
 
-## 🛠️ Local Development
+## API & Multi-Tenancy
+
+All tenant endpoints under `/api/*` require either a browser session cookie (verified via `GET /api/auth/me`) or an organization-scoped API key (`Authorization: Bearer htk_...`):
 
 ```bash
-# Install frontend dependencies
-npm install
-
-# Build the WebUI bundle
-npm run build
-
-# Point the CLI at the CT200 instance (no local copies!)
-./bin/tasks list
+# List tasks in a specific organization
+curl -fsS https://tasks.example.com/api/tasks \
+  -H "Authorization: Bearer htk_your_api_key" \
+  -H "X-Organization: acme-engineering"
 ```
 
-> There is no second local instance: the CLI, the MCP server and the WebUI all talk to the PostgreSQL on CT200.
+- **Organization Scoping:** Pass `X-Organization: <slug-or-uuid>` on requests. API keys are permanently bound to a single organization; spoofing a different `X-Organization` returns `403 organization_mismatch`.
+- **Role-Based Access Control:** `owner` and `admin` manage organizations, members, invitations, API keys, and project shares; `member` creates and updates tasks, notes, time entries, and attachments; `viewer` has strict read-only access.
+- **GDPR-Safe Client Portal:** `GET /api/public/project/{token}` serves project metadata and task progress without exposing internal notes or private member data.
 
 ---
 
-## 📄 License
+## CLI, MCP Server & AI Agent Workflow
 
-Distributed under the **MIT License**. See [`LICENSE`](LICENSE) for more information.
+### CLI (`bin/tasks`)
+
+Install the standalone PHP CLI locally:
+
+```bash
+chmod +x bin/tasks
+sudo ln -sf "$(pwd)/bin/tasks" /usr/local/bin/tasks
+
+tasks help
+```
+
+Configure the CLI via environment variables or `~/.config/tasks/config.php`:
+
+```php
+<?php
+// PostgreSQL (recommended for shared team instances)
+putenv('TASKS_DB_PG_DSN=pgsql:host=db.example.com;port=5432;dbname=tasks');
+putenv('TASKS_DB_PG_USER=tasks');
+putenv('TASKS_DB_PG_PASSWORD=change-me');
+
+// Or SQLite for local standalone usage:
+// putenv('TASKS_DB=/path/to/tasks.db');
+```
+
+Common CLI commands:
+
+| Command | Description | Example |
+| :--- | :--- | :--- |
+| `tasks context` | Session snapshot (`IN_PROGRESS`, `BLOCKED`, stats) | `tasks context` |
+| `tasks list` | List tasks with filters | `tasks list --status=TODO,IN_PROGRESS` |
+| `tasks board` | Terminal Kanban view | `tasks board` |
+| `tasks add "Title"` | Create a task (auto-detects project prefix) | `tasks add "Add OIDC discovery cache" --project=tasks` |
+| `tasks show <ID>` | Inspect task details, assignees, and notes | `tasks show TAS-12` |
+| `tasks start <ID>` | Move task to `IN_PROGRESS` | `tasks start TAS-12` |
+| `tasks note <ID> "..."` | Append a timestamped breadcrumb or decision note | `tasks note TAS-12 "Added PKCE S256 test"` |
+| `tasks review <ID>` | Move task to `REVIEW` | `tasks review TAS-12` |
+| `tasks block <ID> "..."` | Mark task as `BLOCKED` with reason | `tasks block TAS-12 "Waiting for IdP metadata"` |
+| `tasks done <ID> "..."` | Mark task as `DONE` with resolution summary | `tasks done TAS-12 "Merged and verified"` |
+| `tasks subtask <ID> "..."` | Create a subtask linked to a parent task | `tasks subtask TAS-12 "Write Pest test"` |
+| `tasks assign <ID> <member>` | Assign a team member to a task | `tasks assign TAS-12 alice` |
+| `tasks key create <agent>` | Generate a scoped `htk_*` API key | `tasks key create claude-code` |
+| `tasks stats` | Show task metrics across projects | `tasks stats` |
+
+### MCP Server (`bin/tasks_mcp_server.py`)
+
+Expose Hubsys Tasks directly to MCP-compatible AI coding tools (Claude Code, Claude Desktop, Cursor, Antigravity, Aider, etc.) over StdIO.
+
+Add to your `~/.mcp.json` or `.vscode/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "tasks": {
+      "command": "python3",
+      "args": ["/absolute/path/to/hubsys-tasks-ui/bin/tasks_mcp_server.py"],
+      "env": {
+        "TASKS_BIN": "/usr/local/bin/tasks",
+        "TASKS_AGENT_NAME": "mcp:claude-code"
+      }
+    }
+  }
+}
+```
+
+Exposed MCP tools:
+
+| Tool | Purpose |
+| :--- | :--- |
+| `tasks_context` | Load active `IN_PROGRESS` / `BLOCKED` tasks and daily stats at session start |
+| `tasks_list` | Filter tasks by `project`, `status`, `priority`, or free-text `q` |
+| `tasks_show` | Read full task details, tags, branch, assignees, and notes history |
+| `tasks_add` | Create a new task and receive its generated key (e.g. `TAS-13`) |
+| `tasks_start` / `tasks_done` / `tasks_block` | Transition task lifecycle states with optional notes or block reasons |
+| `tasks_note` | Append a timestamped progress or decision note |
+| `tasks_assign` | Assign a team member to a task |
+| `tasks_search` | Full-text search across titles, descriptions, and notes |
+| `tasks_projects` / `tasks_stats` | Inspect projects, progress, and overall metrics |
+
+### AI Agent Workflow (`AGENTS.md`)
+
+Drop this snippet into your repository's `AGENTS.md` (or agent system instructions) so every coding session stays synchronized with the board:
+
+```markdown
+### Task tracking workflow
+1. At session start, call `tasks_context` (or `tasks context`) to inspect active and blocked work.
+2. Before writing code, create a task with `tasks_add` (or `tasks add "..."`) and move it to `IN_PROGRESS` via `tasks_start`.
+3. Log key architectural decisions, commands, and blockers with `tasks_note <ID> "..."`.
+4. Close completed work with `tasks_done <ID> "<summary>"` or flag impediments with `tasks_block <ID> "<reason>"`.
+```
+
+---
+
+## Local Development
+
+### Prerequisites
+
+- **PHP 8.5+** (with `pdo_pgsql`, `pdo_sqlite`, `mbstring`, `xml`, `curl`) and **Composer 2**
+- **Node.js 22+** and **npm**
+- **PostgreSQL 16** (or **SQLite** for quick local development)
+- **Python 3.10+** (optional, for the MCP server)
+
+### 1. Run the Backend (`backend/`)
+
+```bash
+cd backend
+composer install
+cp .env.example .env
+php artisan key:generate
+
+# Default .env uses SQLite; create the file or configure PostgreSQL
+touch database/database.sqlite
+php artisan migrate
+
+# Start the Laravel API on port 8090 (matched by Vite's default /api proxy)
+php artisan serve --port=8090
+```
+
+> To work locally without configuring an OAuth provider, set `APP_MODE=selfhosted` and `TASKS_OPEN_MODE=true` in `backend/.env`.
+
+### 2. Run the Frontend (Repository Root)
+
+```bash
+# From the repository root
+npm install
+
+# Start Vite dev server on http://localhost:5173 (proxies /api -> http://localhost:8090)
+npx vite
+
+# Type-check and build the production SPA bundle into dist/
+npm run build
+```
+
+> If your Laravel API runs on another port (e.g. `8000`), pass it via `PORT`:
+> ```bash
+> PORT=8000 npx vite
+> ```
+
+### 3. Tests & Code Style
+
+```bash
+cd backend
+
+# Run the Pest 4 test suite (multi-tenant isolation, auth modes, OIDC/WDO, shares)
+./vendor/bin/pest
+
+# Check and format PHP code with Laravel Pint
+./vendor/bin/pint --test
+```
+
+---
+
+## License
+
+Hubsys Tasks is open-source software licensed under the **MIT License**. See [`LICENSE`](LICENSE) for full details.

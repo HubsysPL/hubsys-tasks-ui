@@ -1,0 +1,144 @@
+# ==============================================================================
+# Hubsys Tasks — Self-Hosted Open-Core Stack (MIT)
+# Quickstart:
+#   docker compose up -d
+# Optional Redis cache/sessions:
+#   CACHE_STORE=redis SESSION_DRIVER=redis docker compose --profile redis up -d
+# ==============================================================================
+
+services:
+  app:
+    image: ghcr.io/hubsyspl/hubsys-tasks:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # Core application settings
+      APP_NAME: "${APP_NAME:-Hubsys Tasks}"
+      APP_ENV: "${APP_ENV:-production}"
+      APP_DEBUG: "${APP_DEBUG:-false}"
+      APP_URL: "${APP_URL:-http://localhost:8080}"
+      # Generate with: openssl rand -base64 32 (prefix with base64:)
+      APP_KEY: "${APP_KEY:-}"
+      APP_LOCALE: "${APP_LOCALE:-pl}"
+      LOG_CHANNEL: "${LOG_CHANNEL:-stderr}"
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+
+      # Open-Core mode: selfhosted (OIDC/OAuth2/open mode) | saas (WDO-only)
+      APP_MODE: "${APP_MODE:-selfhosted}"
+      TASKS_OPEN_MODE: "${TASKS_OPEN_MODE:-false}"
+      TASKS_DEFAULT_ORG_SLUG: "${TASKS_DEFAULT_ORG_SLUG:-default}"
+      TASKS_FRONTEND_URL: "${TASKS_FRONTEND_URL:-/}"
+      TASKS_FIRST_USER_SUPERADMIN: "${TASKS_FIRST_USER_SUPERADMIN:-true}"
+      TASKS_AUTO_CREATE_PERSONAL_ORG: "${TASKS_AUTO_CREATE_PERSONAL_ORG:-true}"
+      TASKS_AUTO_JOIN_DEFAULT_ORG: "${TASKS_AUTO_JOIN_DEFAULT_ORG:-false}"
+      TASKS_ALLOWED_ORIGINS: "${TASKS_ALLOWED_ORIGINS:-}"
+      TASKS_ATTACHMENTS_DISK: "${TASKS_ATTACHMENTS_DISK:-local}"
+      TASKS_ATTACHMENT_MAX_KB: "${TASKS_ATTACHMENT_MAX_KB:-10240}"
+
+      # PostgreSQL 16 connection
+      DB_CONNECTION: "pgsql"
+      DB_HOST: "postgres"
+      DB_PORT: "5432"
+      DB_DATABASE: "${DB_DATABASE:-tasks}"
+      DB_USERNAME: "${DB_USERNAME:-tasks}"
+      DB_PASSWORD: "${DB_PASSWORD:-changeme_tasks_pg}"
+
+      # Sessions, cache & queues (switch to redis when using --profile redis)
+      SESSION_DRIVER: "${SESSION_DRIVER:-database}"
+      SESSION_LIFETIME: "${SESSION_LIFETIME:-120}"
+      SESSION_SECURE_COOKIE: "${SESSION_SECURE_COOKIE:-false}"
+      SESSION_SAME_SITE: "${SESSION_SAME_SITE:-lax}"
+      CACHE_STORE: "${CACHE_STORE:-database}"
+      QUEUE_CONNECTION: "${QUEUE_CONNECTION:-database}"
+
+      # Optional Redis connection (used when --profile redis is enabled)
+      REDIS_CLIENT: "phpredis"
+      REDIS_HOST: "${REDIS_HOST:-redis}"
+      REDIS_PORT: "${REDIS_PORT:-6379}"
+      REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
+
+      # Generic OIDC / OAuth 2.0 (Authentik, Authelia, Keycloak, Zitadel, Pocket ID...)
+      OIDC_LABEL: "${OIDC_LABEL:-SSO (OIDC)}"
+      OIDC_ISSUER: "${OIDC_ISSUER:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      OIDC_REDIRECT_URI: "${OIDC_REDIRECT_URI:-}"
+      OIDC_AUTHORIZE_URL: "${OIDC_AUTHORIZE_URL:-}"
+      OIDC_TOKEN_URL: "${OIDC_TOKEN_URL:-}"
+      OIDC_USERINFO_URL: "${OIDC_USERINFO_URL:-}"
+      OIDC_SCOPES: "${OIDC_SCOPES:-openid profile email}"
+      OIDC_USE_PKCE: "${OIDC_USE_PKCE:-true}"
+      OIDC_VERIFY_SSL: "${OIDC_VERIFY_SSL:-true}"
+
+      # Optional Hubsys WDO OAuth 2.0
+      WDO_CLIENT_ID: "${WDO_CLIENT_ID:-}"
+      WDO_CLIENT_SECRET: "${WDO_CLIENT_SECRET:-}"
+      WDO_REDIRECT_URI: "${WDO_REDIRECT_URI:-}"
+      WDO_BASE_URI: "${WDO_BASE_URI:-https://wdo.hubsys.pl}"
+      WDO_INTERNAL_URL: "${WDO_INTERNAL_URL:-https://wdo.hubsys.pl}"
+      WDO_USER_ENDPOINT: "${WDO_USER_ENDPOINT:-/api/v1/user}"
+      WDO_SCOPES: "${WDO_SCOPES:-read profile}"
+      WDO_USE_PKCE: "${WDO_USE_PKCE:-false}"
+      WDO_VERIFY_SSL: "${WDO_VERIFY_SSL:-true}"
+
+      # Optional Social OAuth providers (selfhosted only)
+      GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID:-}"
+      GOOGLE_CLIENT_SECRET: "${GOOGLE_CLIENT_SECRET:-}"
+      GOOGLE_REDIRECT_URI: "${GOOGLE_REDIRECT_URI:-}"
+
+      GITHUB_CLIENT_ID: "${GITHUB_CLIENT_ID:-}"
+      GITHUB_CLIENT_SECRET: "${GITHUB_CLIENT_SECRET:-}"
+      GITHUB_REDIRECT_URI: "${GITHUB_REDIRECT_URI:-}"
+
+      FACEBOOK_CLIENT_ID: "${FACEBOOK_CLIENT_ID:-}"
+      FACEBOOK_CLIENT_SECRET: "${FACEBOOK_CLIENT_SECRET:-}"
+      FACEBOOK_REDIRECT_URI: "${FACEBOOK_REDIRECT_URI:-}"
+    volumes:
+      - tasks_storage:/app/storage/app
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: "${DB_DATABASE:-tasks}"
+      POSTGRES_USER: "${DB_USERNAME:-tasks}"
+      POSTGRES_PASSWORD: "${DB_PASSWORD:-changeme_tasks_pg}"
+    volumes:
+      - tasks_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    profiles: ["redis"]
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+      - tasks_redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  tasks_postgres:
+  tasks_storage:
+  tasks_redis:
