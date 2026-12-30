@@ -24,4 +24,11 @@ return [
         'flow_enabled' => filter_var(env('TASKS_FLOW_NOTIFICATIONS', true), FILTER_VALIDATE_BOOLEAN),
         'default_flow_target' => env('TASKS_FLOW_DEFAULT_TARGET'),
     ],
+    'webhooks' => [
+        'enabled' => filter_var(env('TASKS_WEBHOOKS_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+        'timeout' => (int) env('TASKS_WEBHOOK_TIMEOUT', 5),
+        'bug_tracker_url' => env('TASKS_BUG_TRACKER_WEBHOOK_URL'),
+        'bug_tracker_secret' => env('TASKS_BUG_TRACKER_WEBHOOK_SECRET'),
+        'bug_tracker_organization' => env('TASKS_BUG_TRACKER_ORG_SLUG'),
+    ],
 ];

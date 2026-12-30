@@ -12,6 +12,7 @@ use App\Models\TaskNote;
 use App\Models\TimeEntry;
 use App\Models\User;
 use App\Services\Notifications\FlowNotificationService;
+use App\Services\Webhooks\TaskWebhookService;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -23,6 +24,7 @@ class TaskService
         private readonly TaskKeyGenerator $keyGenerator,
         private readonly AuditService $audit,
         private readonly FlowNotificationService $flowNotifications,
+        private readonly TaskWebhookService $webhooks,
     ) {}
 
     public function list(array $filters = []): Collection
@@ -130,6 +132,7 @@ class TaskService
 
         $this->audit->record('task.updated', 'task', $task->id, $before, $task->only(['title', 'status', 'priority', 'project_id', 'assignee_name']));
         $this->flowNotifications->notifyTaskStatusChanged($task, $previousStatus);
+        $this->webhooks->notifyTaskStatusChanged($task, $previousStatus);
 
         return $task;
     }
