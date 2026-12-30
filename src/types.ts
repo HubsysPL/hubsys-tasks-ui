@@ -26,6 +26,7 @@ export interface Task {
   tags: string | null;
   branch: string | null;
   parent_id?: string | null;
+  parent_key?: string | null;
   estimate_min?: number | null;
   due_date?: string | null;
   created_at: string;
@@ -44,6 +45,7 @@ export interface Task {
 export interface TaskLink {
   link_type: 'blocks' | 'blocked_by' | 'relates_to' | 'duplicates';
   id: string;
+  key?: string;
   title?: string;
   status?: TaskStatus;
 }
@@ -269,6 +271,7 @@ export interface ProjectShare {
 
 export interface PublicTask {
   id: string;
+  key?: string;
   title: string;
   description: string | null;
   status: TaskStatus;

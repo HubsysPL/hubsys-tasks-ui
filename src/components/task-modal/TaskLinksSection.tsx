@@ -75,7 +75,7 @@ export function TaskLinksSection({ linksOut, linksIn, canEdit, onAdd, onRemove }
                 <span className={`badge shrink-0 ${LINK_TYPE_META[l.link_type].color}`}>
                   {LINK_TYPE_META[l.link_type].arrow} {LINK_TYPE_META[l.link_type].label}
                 </span>
-                <span className="font-mono text-sm shrink-0">{l.id}</span>
+                <span className="font-mono text-sm shrink-0">{l.key || l.id}</span>
                 <span className="text-sm text-slate-700 truncate" dangerouslySetInnerHTML={{ __html: renderInlineMd(l.title) }} />
               </div>
               {canEdit && (
@@ -91,7 +91,7 @@ export function TaskLinksSection({ linksOut, linksIn, canEdit, onAdd, onRemove }
                 <span className={`badge shrink-0 ${LINK_TYPE_META[l.link_type].color}`}>
                   {LINK_TYPE_META[l.link_type].arrow} {LINK_TYPE_META[l.link_type].label}
                 </span>
-                <span className="font-mono text-sm shrink-0">{l.id}</span>
+                <span className="font-mono text-sm shrink-0">{l.key || l.id}</span>
                 <span className="text-sm text-slate-700 truncate" dangerouslySetInnerHTML={{ __html: renderInlineMd(l.title) }} />
               </div>
               {canEdit && (

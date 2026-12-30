@@ -51,7 +51,7 @@ export function TaskListView({ tasks, projects, onOpen }: Props) {
                     </td>
                     <td className="py-3 px-4 font-bold text-slate-900 text-sm">
                       <div className="flex items-center gap-2">
-                        {t.parent_id && <span className="text-slate-400 text-xs" title={`Subtask: ${t.parent_id}`}>↳</span>}
+                        {t.parent_id && <span className="text-slate-400 text-xs" title={`Subtask: ${t.parent_key || t.parent_id}`}>↳</span>}
                         <span dangerouslySetInnerHTML={{ __html: renderInlineMd(t.title) }} />
                       </div>
                       {t.tags && (

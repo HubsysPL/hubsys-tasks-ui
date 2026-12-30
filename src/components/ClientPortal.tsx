@@ -80,7 +80,7 @@ export const ClientPortal: React.FC<Props> = ({ token }) => {
     
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
-      const matchId = t.id.toLowerCase().includes(q);
+      const matchId = (t.key?.toLowerCase().includes(q) ?? false) || t.id.toLowerCase().includes(q);
       const matchTitle = t.title.toLowerCase().includes(q);
       const matchDesc = t.description?.toLowerCase().includes(q);
       return matchId || matchTitle || matchDesc;
@@ -309,7 +309,7 @@ export const ClientPortal: React.FC<Props> = ({ token }) => {
                       <div className="space-y-1.5 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-mono text-xs font-bold text-slate-400 bg-slate-800/80 px-2 py-0.5 rounded-md border border-slate-700/60">
-                            {task.id}
+                            {task.key || task.id}
                           </span>
                           <span className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-0.5 rounded-full border ${
                             task.status === 'DONE' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' :

@@ -53,6 +53,7 @@ class TaskController extends Controller
 
         $task->load([
             'project',
+            'parent:id,key',
             'assignees',
             'notes',
             'subtasks.project',

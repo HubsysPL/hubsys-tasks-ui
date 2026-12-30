@@ -24,6 +24,7 @@ it('handles full task lifecycle: keys, subtasks, notes, links, time tracking, as
         ->assertCreated()
         ->assertJsonPath('data.key', 'TAS-2')
         ->assertJsonPath('data.parent_id', $t1['id'])
+        ->assertJsonPath('data.parent_key', 'TAS-1')
         ->json('data');
 
     // Add, edit, and delete note
@@ -70,7 +71,15 @@ it('handles full task lifecycle: keys, subtasks, notes, links, time tracking, as
         ->assertJsonPath('data.time.logged_min', 45)
         ->assertJsonCount(1, 'data.notes')
         ->assertJsonCount(1, 'data.subtasks')
-        ->assertJsonCount(1, 'data.links_out');
+        ->assertJsonCount(1, 'data.links_out')
+        ->assertJsonPath('data.links_out.0.key', 'TAS-2');
+
+    // Index exposes human-readable task keys and parent_key on subtasks
+    $this->withToken($tenant['token'])
+        ->getJson('/api/tasks?project=tasks')
+        ->assertOk()
+        ->assertJsonFragment(['key' => 'TAS-1', 'parent_key' => null])
+        ->assertJsonFragment(['key' => 'TAS-2', 'parent_key' => 'TAS-1']);
 
     // Delete note and unlink
     $this->withToken($tenant['token'])->deleteJson("/api/tasks/{$t1['id']}/notes/{$noteId}")->assertOk();

@@ -28,7 +28,7 @@ class TaskService
     public function list(array $filters = []): Collection
     {
         return Task::query()
-            ->with(['project', 'assignees'])
+            ->with(['project', 'assignees', 'parent:id,key'])
             ->withCount('attachments')
             ->when(! empty($filters['project']), function ($q) use ($filters): void {
                 $q->whereHas('project', fn ($pq) => $pq->where('slug', $filters['project'])->orWhere('id', $filters['project']));
@@ -83,7 +83,7 @@ class TaskService
                 'completed_at' => $status === TaskStatus::Done ? now() : null,
             ]);
 
-            $task->load(['project', 'assignees'])->loadCount('attachments');
+            $task->load(['project', 'assignees', 'parent:id,key'])->loadCount('attachments');
 
             $this->audit->record('task.created', 'task', $task->id, null, $task->only(['key', 'title', 'status', 'priority']));
             $this->flowNotifications->notifyTaskCreated($task);
@@ -126,7 +126,7 @@ class TaskService
         }
 
         $task->update($data);
-        $task->load(['project', 'assignees'])->loadCount('attachments');
+        $task->load(['project', 'assignees', 'parent:id,key'])->loadCount('attachments');
 
         $this->audit->record('task.updated', 'task', $task->id, $before, $task->only(['title', 'status', 'priority', 'project_id', 'assignee_name']));
         $this->flowNotifications->notifyTaskStatusChanged($task, $previousStatus);
@@ -240,7 +240,7 @@ class TaskService
 
         $task->assignees()->syncWithoutDetaching([$user->id]);
         $task->update(['assignee_name' => $user->name]);
-        $task->load(['project', 'assignees']);
+        $task->load(['project', 'assignees', 'parent:id,key']);
 
         $this->audit->record('task.assigned', 'task', $task->id, null, ['user_id' => $user->id]);
         $this->flowNotifications->notifyTaskAssigned($task, $user);
@@ -251,7 +251,7 @@ class TaskService
     public function unassign(Task $task, User $user): Task
     {
         $task->assignees()->detach($user->id);
-        $task->load(['project', 'assignees']);
+        $task->load(['project', 'assignees', 'parent:id,key']);
 
         $this->audit->record('task.unassigned', 'task', $task->id, ['user_id' => $user->id]);
 

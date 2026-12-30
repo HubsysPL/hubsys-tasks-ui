@@ -33,7 +33,7 @@ class StatsService
             ->all();
 
         $recent = Task::query()
-            ->with(['project', 'assignees'])
+            ->with(['project', 'assignees', 'parent:id,key'])
             ->latest()
             ->limit(5)
             ->get();

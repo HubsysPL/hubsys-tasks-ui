@@ -57,8 +57,8 @@ export function TaskCard({ task, projects, onClick, onDragStart, onDragEnd, isDr
     >
       <div className="flex items-start justify-between gap-2 mb-2">
         <div className="flex items-center gap-1">
-          {hasParent && <span className="text-slate-400 text-xs" title={`Subtask: ${task.parent_id}`}>↳</span>}
-          <span className="badge bg-slate-100 text-slate-700 font-mono">{task.id}</span>
+          {hasParent && <span className="text-slate-400 text-xs" title={`Subtask: ${task.parent_key || task.parent_id}`}>↳</span>}
+          <span className="badge bg-slate-100 text-slate-700 font-mono">{task.key || task.id}</span>
         </div>
         <span className={`badge ${projectClass}`}>{task.project}</span>
       </div>

@@ -63,6 +63,7 @@ export function GlobalSearch({ isOpen, onClose, tasks, projects, members, onSele
     const qCleanTag = q.replace(/^#/, '');
 
     const matchedTasks = tasks.filter(t =>
+      (t.key && t.key.toLowerCase().includes(q)) ||
       t.id.toLowerCase().includes(q) ||
       (t.title && t.title.toLowerCase().includes(q)) ||
       (t.description && t.description.toLowerCase().includes(q)) ||
@@ -300,7 +301,7 @@ export function GlobalSearch({ isOpen, onClose, tasks, projects, members, onSele
                         >
                           <div className="flex items-center gap-2.5 min-w-0 flex-1">
                             <span className={`px-2 py-0.5 rounded text-[11px] font-black tracking-wide border shrink-0 ${colorCls.pill}`}>
-                              {t.id}
+                              {t.key || t.id}
                             </span>
                             <div className="min-w-0 flex-1">
                               <div className="font-bold text-xs sm:text-sm truncate" dangerouslySetInnerHTML={{ __html: renderInlineMd(t.title) }} />

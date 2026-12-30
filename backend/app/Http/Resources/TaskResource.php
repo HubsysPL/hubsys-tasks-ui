@@ -16,6 +16,7 @@ class TaskResource extends JsonResource
             'project_id' => $this->project_id,
             'project' => $this->whenLoaded('project', fn () => $this->project?->slug),
             'parent_id' => $this->parent_id,
+            'parent_key' => $this->whenLoaded('parent', fn () => $this->parent?->key),
             'title' => $this->title,
             'description' => $this->description,
             'status' => $this->status?->value ?? $this->status,

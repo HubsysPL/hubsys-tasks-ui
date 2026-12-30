@@ -105,7 +105,8 @@ it('serves RODO-safe public client portal view and blocks expired or revoked sha
         ->assertJsonPath('data.project.slug', 'client-app')
         ->assertJsonPath('data.summary.total', 1)
         ->assertJsonPath('data.summary.done', 1)
-        ->assertJsonPath('data.summary.percent', 100);
+        ->assertJsonPath('data.summary.percent', 100)
+        ->assertJsonPath('data.tasks.0.key', 'CLI-1');
 
     expect(json_encode($publicResp->json()))->not->toContain('Top secret internal note');
 

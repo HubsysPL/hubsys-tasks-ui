@@ -27,7 +27,7 @@ class SearchService
         $like = '%'.$term.'%';
 
         $tasks = Task::query()
-            ->with(['project', 'assignees'])
+            ->with(['project', 'assignees', 'parent:id,key'])
             ->where(function ($q) use ($like): void {
                 $q->where('key', 'like', $like)
                     ->orWhere('title', 'like', $like)
