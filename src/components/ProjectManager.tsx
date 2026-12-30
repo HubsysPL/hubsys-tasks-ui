@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Project, ProjectStatus, getColorClasses } from '../types';
+import { ProjectWizardModal } from './modals/ProjectWizardModal';
 
 interface Props {
   projects: Project[];
@@ -17,6 +18,8 @@ const COLORS = [
   { value: 'violet',  label: 'Fiolet',    cls: 'bg-violet-500' },
   { value: 'rose',    label: 'Różowy',    cls: 'bg-rose-500' },
   { value: 'cyan',    label: 'Cyjan',     cls: 'bg-cyan-500' },
+  { value: 'indigo',  label: 'Indygo',    cls: 'bg-indigo-500' },
+  { value: 'teal',    label: 'Morski',    cls: 'bg-teal-500' },
   { value: 'slate',   label: 'Szary',     cls: 'bg-slate-500' },
 ];
 
@@ -28,82 +31,53 @@ const STATUSES: { value: ProjectStatus; label: string }[] = [
 
 export function ProjectManager({ projects, onCreate, onUpdate, onDelete, onShare, onClose }: Props) {
   const [editing, setEditing] = useState<Project | null>(null);
-  const [isNew, setIsNew] = useState(false);
+  const [showWizard, setShowWizard] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState<Partial<Project> & { slug?: string }>({});
   const [confirmTarget, setConfirmTarget] = useState<Project | null>(null);
 
   function startCreate() {
-    setForm({
-      slug: '', name: '', prefix: '', color: 'blue', description: '',
-      status: 'active', logo_url: '', repository_url: '', website: '',
-      contact_email: '', matrix_room_id: '', sort_order: 0, is_active: true, parent_slug: null,
-    });
-    setIsNew(true);
     setEditing(null);
     setError(null);
+    setShowWizard(true);
   }
 
   function startEdit(p: Project) {
     setForm({ ...p });
-    setIsNew(false);
+    setShowWizard(false);
     setEditing(p);
     setError(null);
   }
 
   function closeForm() {
     setEditing(null);
-    setIsNew(false);
     setError(null);
   }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (!editing) return;
     setSubmitting(true);
     setError(null);
     try {
-      if (isNew) {
-        if (!form.slug || !form.name) {
-          setError('slug i name są wymagane');
-          return;
-        }
-        await onCreate({
-          slug: form.slug.trim(),
-          name: form.name.trim(),
-          prefix: (form.prefix || form.slug.substring(0, 3)).toUpperCase().substring(0, 3),
-          description: form.description || undefined,
-          color: form.color || 'blue',
-          is_active: form.is_active !== false,
-          status: form.status || 'active',
-          logo_url: form.logo_url || undefined,
-          repository_url: form.repository_url || undefined,
-          website: form.website || undefined,
-          contact_email: form.contact_email || undefined,
-          matrix_room_id: form.matrix_room_id || undefined,
-          sort_order: form.sort_order || 0,
-          sprint_deadline: form.sprint_deadline || undefined,
-        });
-        closeForm();
-      } else if (editing) {
-        await onUpdate(editing.slug, {
-          name: form.name?.trim(),
-          prefix: form.prefix?.toUpperCase().substring(0, 3),
-          description: form.description || '',
-          color: form.color,
-          is_active: form.is_active !== false,
-          status: form.status,
-          logo_url: form.logo_url || '',
-          repository_url: form.repository_url || '',
-          website: form.website || '',
-          contact_email: form.contact_email || '',
-          matrix_room_id: form.matrix_room_id || '',
-          sort_order: form.sort_order,
-          parent_slug: form.parent_slug || null,
-          sprint_deadline: form.sprint_deadline || null,
-        });
-        closeForm();
-      }
+      await onUpdate(editing.slug, {
+        name: form.name?.trim(),
+        prefix: form.prefix?.toUpperCase().substring(0, 3),
+        description: form.description || '',
+        color: form.color,
+        is_active: form.is_active !== false,
+        status: form.status,
+        logo_url: form.logo_url || '',
+        repository_url: form.repository_url || '',
+        website: form.website || '',
+        contact_email: form.contact_email || '',
+        matrix_room_id: form.matrix_room_id || '',
+        sort_order: form.sort_order,
+        parent_slug: form.parent_slug || null,
+        sprint_deadline: form.sprint_deadline || null,
+      });
+      closeForm();
     } catch (e: any) {
       setError(e.message || 'Błąd zapisu');
     } finally {
@@ -173,14 +147,14 @@ export function ProjectManager({ projects, onCreate, onUpdate, onDelete, onShare
             </div>
           </div>
           <div className="flex items-center gap-2">
-            {!isNew && !editing && (
+            {!editing && (
               <button onClick={startCreate} className="btn-primary">+ Nowy projekt</button>
             )}
             <button onClick={onClose} className="text-slate-400 hover:text-slate-900 text-2xl leading-none">×</button>
           </div>
         </div>
 
-        {(isNew || editing) ? (
+        {editing ? (
           <form onSubmit={submit} className="p-6 space-y-4 overflow-y-auto flex-1">
             {error && <div className="p-3 bg-rose-50 text-rose-700 rounded-lg text-sm">{error}</div>}
             <div className="grid grid-cols-2 gap-4">
@@ -189,9 +163,8 @@ export function ProjectManager({ projects, onCreate, onUpdate, onDelete, onShare
                 <input
                   type="text"
                   value={form.slug || ''}
-                  onChange={e => setForm(f => ({ ...f, slug: e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '') }))}
-                  disabled={!isNew}
-                  className="input font-mono"
+                  disabled
+                  className="input font-mono bg-slate-50 text-slate-500"
                   required
                   placeholder="np. nexacard"
                 />
@@ -287,8 +260,8 @@ export function ProjectManager({ projects, onCreate, onUpdate, onDelete, onShare
               </div>
             </div>
             <div className="flex justify-end gap-2 pt-4 border-t border-slate-200">
-              <button type="button" onClick={closeForm} className="btn-secondary">Anuluj</button>
-              <button type="submit" disabled={submitting} className="btn-primary">{submitting ? 'Zapisuję...' : (isNew ? 'Utwórz' : 'Zapisz')}</button>
+              <button type="button" onClick={closeForm} className="btn-ghost">Anuluj</button>
+              <button type="submit" disabled={submitting} className="btn-primary">{submitting ? 'Zapisuję...' : 'Zapisz'}</button>
             </div>
           </form>
         ) : (
@@ -388,8 +361,11 @@ export function ProjectManager({ projects, onCreate, onUpdate, onDelete, onShare
 
       {/* Inline confirm dialog — zamiast confirm() blokowanego przez przeglądarkę */}
       {confirmTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-          <div className="bg-white rounded-xl shadow-2xl p-6 max-w-sm w-full mx-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
+          onClick={e => { e.stopPropagation(); setConfirmTarget(null); }}
+        >
+          <div className="bg-white rounded-xl shadow-2xl p-6 max-w-sm w-full mx-4" onClick={e => e.stopPropagation()}>
             <h3 className="text-base font-bold text-slate-900 mb-2">Archiwizować projekt?</h3>
             <p className="text-sm text-slate-600 mb-1">
               <span className="font-bold">{confirmTarget.name}</span> ({confirmTarget.slug})
@@ -400,7 +376,7 @@ export function ProjectManager({ projects, onCreate, onUpdate, onDelete, onShare
             <div className="flex justify-end gap-2">
               <button
                 onClick={() => setConfirmTarget(null)}
-                className="btn-secondary"
+                className="btn-ghost"
               >
                 Anuluj
               </button>
@@ -414,6 +390,14 @@ export function ProjectManager({ projects, onCreate, onUpdate, onDelete, onShare
             </div>
           </div>
         </div>
+      )}
+
+      {showWizard && (
+        <ProjectWizardModal
+          projects={projects}
+          onCreate={onCreate}
+          onClose={() => setShowWizard(false)}
+        />
       )}
     </div>
   );

@@ -21,6 +21,7 @@ import { TaskListView } from './components/board/TaskListView';
 import { UserProfileModal } from './components/modals/UserProfileModal';
 import { FlowNotificationsModal } from './components/modals/FlowNotificationsModal';
 import { PendingInvitationsModal } from './components/modals/PendingInvitationsModal';
+import { ProjectWizardModal } from './components/modals/ProjectWizardModal';
 
 const LandingPage = lazy(() => import('./components/landing/LandingPage'));
 
@@ -75,6 +76,7 @@ export default function App() {
   const [openTask, setOpenTask] = useState<Task | null>(null);
   const [isNewModal, setIsNewModal] = useState(false);
   const [showProjects, setShowProjects] = useState(false);
+  const [showProjectWizard, setShowProjectWizard] = useState(false);
   const [showMembers, setShowMembers] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
@@ -144,6 +146,13 @@ export default function App() {
   }, [tasks, projectFilter, quickPriority, quickAssignee]);
 
   const backlogCount = useMemo(() => tasks.filter(t => !t.project).length, [tasks]);
+
+  const activeProject = useMemo(
+    () => (projectFilter && projectFilter !== 'null'
+      ? projects.find(p => p.slug === projectFilter) ?? null
+      : null),
+    [projects, projectFilter],
+  );
 
   const visibleMembers: TeamMember[] = useMemo(() => {
     const countFor = (cleanName: string, list: Task[]) =>
@@ -247,11 +256,9 @@ export default function App() {
         projectFilter={projectFilter}
         backlogCount={backlogCount}
         membersCount={members.length}
-        stats={stats}
         onProjectChange={setProjectFilter}
-        onShareProject={setSharingProject}
+        onCreateProject={canWrite ? () => setShowProjectWizard(true) : undefined}
         onOpenSearch={() => setShowSearch(true)}
-        onReload={reload}
         onNewTask={() => { setOpenTask(null); setIsNewModal(true); }}
         onOpenProfile={() => setShowProfile(true)}
         onOpenNotifications={() => setShowNotifications(true)}
@@ -279,6 +286,10 @@ export default function App() {
         members={visibleMembers}
         filteredCount={filtered.length}
         canWrite={canWrite}
+        activeProject={activeProject}
+        stats={stats}
+        onShareProject={setSharingProject}
+        onReload={reload}
       />
 
       <main className="flex-1 max-w-[1800px] mx-auto w-full p-4">
@@ -344,11 +355,24 @@ export default function App() {
       {showProjects && (
         <ProjectManager
           projects={projects}
-          onCreate={async (data) => { await createProject(data); }}
+          onCreate={async (data) => createProject(data)}
           onUpdate={async (slug, data) => { await updateProject(slug, data); }}
           onDelete={async (slug) => { await deleteProject(slug); }}
           onShare={(p) => { setShowProjects(false); setSharingProject(p); }}
           onClose={() => { setShowProjects(false); reload(); }}
+        />
+      )}
+
+      {showProjectWizard && (
+        <ProjectWizardModal
+          projects={projects}
+          onCreate={async (data) => createProject(data)}
+          onCreated={(created) => {
+            if (created && typeof created === 'object' && 'slug' in created && typeof (created as Project).slug === 'string') {
+              setProjectFilter((created as Project).slug);
+            }
+          }}
+          onClose={() => setShowProjectWizard(false)}
         />
       )}
 

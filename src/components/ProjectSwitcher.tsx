@@ -6,9 +6,18 @@ interface Props {
   current: string; // '' = all, 'null' = backlog, otherwise slug
   onChange: (filter: string) => void;
   backlogCount: number;
+  canWrite?: boolean;
+  onCreateProject?: () => void;
 }
 
-export function ProjectSwitcher({ projects, current, onChange, backlogCount }: Props) {
+export function ProjectSwitcher({
+  projects,
+  current,
+  onChange,
+  backlogCount,
+  canWrite,
+  onCreateProject,
+}: Props) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -109,43 +118,62 @@ export function ProjectSwitcher({ projects, current, onChange, backlogCount }: P
         </svg>
       </button>
       {open && (
-        <div className="absolute top-full left-0 mt-1.5 bg-white border border-slate-200 rounded-2xl shadow-2xl z-50 min-w-[280px] max-h-[70vh] overflow-y-auto py-1 text-xs">
-          <button
-            onClick={() => { onChange(''); setOpen(false); }}
-            className={`w-full text-left px-3.5 py-2 hover:bg-slate-50 flex items-center justify-between gap-2 transition-colors ${
-              current === '' ? 'bg-blue-50 text-blue-700 font-bold' : 'text-slate-700 font-medium'
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-slate-400" />
-              <span>Wszystkie projekty</span>
-            </span>
-            <span className="text-[10px] font-mono opacity-60">
-              {projects.reduce((s, p) => s + (p.done_count ?? 0), 0)}/{projects.reduce((s, p) => s + (p.task_count ?? 0), 0)}
-            </span>
-          </button>
-          <button
-            onClick={() => { onChange('null'); setOpen(false); }}
-            className={`w-full text-left px-3.5 py-2 hover:bg-slate-50 flex items-center justify-between gap-2 border-t border-slate-100 transition-colors ${
-              current === 'null' ? 'bg-amber-50 text-amber-700 font-bold' : 'text-slate-700 font-medium'
-            }`}
-            title="Zadania bez przypisanego projektu (backlog/inbox)"
-          >
-            <span className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-amber-500" />
-              <span>📥 Backlog</span>
-            </span>
-            <span className="text-[10px] font-mono opacity-60">{backlogCount}</span>
-          </button>
-          {rootProjects.length > 0 && (
-            <div className="border-t border-slate-100 mt-1 pt-1">
-              <div className="px-3.5 py-1 text-[10px] font-black uppercase tracking-widest text-slate-400">Projekty</div>
-              {rootProjects.map(p => (
-                <div key={p.slug}>
-                  {renderOption(p, 0)}
-                  {renderSubtree(p, 1)}
-                </div>
-              ))}
+        <div className="absolute top-full left-0 mt-1.5 bg-white border border-slate-200 rounded-2xl shadow-2xl z-50 min-w-[280px] max-h-[70vh] flex flex-col overflow-hidden text-xs">
+          <div className="overflow-y-auto py-1">
+            <button
+              type="button"
+              onClick={() => { onChange(''); setOpen(false); }}
+              className={`w-full text-left px-3.5 py-2 hover:bg-slate-50 flex items-center justify-between gap-2 transition-colors ${
+                current === '' ? 'bg-blue-50 text-blue-700 font-bold' : 'text-slate-700 font-medium'
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-slate-400" />
+                <span>Wszystkie projekty</span>
+              </span>
+              <span className="text-[10px] font-mono opacity-60">
+                {projects.reduce((s, p) => s + (p.done_count ?? 0), 0)}/{projects.reduce((s, p) => s + (p.task_count ?? 0), 0)}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => { onChange('null'); setOpen(false); }}
+              className={`w-full text-left px-3.5 py-2 hover:bg-slate-50 flex items-center justify-between gap-2 border-t border-slate-100 transition-colors ${
+                current === 'null' ? 'bg-amber-50 text-amber-700 font-bold' : 'text-slate-700 font-medium'
+              }`}
+              title="Zadania bez przypisanego projektu (backlog/inbox)"
+            >
+              <span className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-amber-500" />
+                <span>📥 Backlog</span>
+              </span>
+              <span className="text-[10px] font-mono opacity-60">{backlogCount}</span>
+            </button>
+            {rootProjects.length > 0 && (
+              <div className="border-t border-slate-100 mt-1 pt-1">
+                <div className="px-3.5 py-1 text-[10px] font-black uppercase tracking-widest text-slate-400">Projekty</div>
+                {rootProjects.map(p => (
+                  <div key={p.slug}>
+                    {renderOption(p, 0)}
+                    {renderSubtree(p, 1)}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          {onCreateProject && canWrite !== false && (
+            <div className="sticky bottom-0 border-t border-slate-100 bg-slate-50/80 p-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  onCreateProject();
+                }}
+                className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200/70 font-bold text-xs transition-colors cursor-pointer"
+              >
+                <span>＋</span>
+                <span>Nowy projekt</span>
+              </button>
             </div>
           )}
         </div>
