@@ -62,6 +62,7 @@ class TaskController extends Controller
         ])->loadCount('attachments');
 
         $timeStats = $task->timeEntries()
+            ->reorder()
             ->selectRaw('COALESCE(SUM(minutes), 0) as logged_min, COUNT(*) as entries')
             ->first();
 

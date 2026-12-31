@@ -15,6 +15,7 @@ use App\Services\Notifications\FlowNotificationService;
 use App\Services\Webhooks\TaskWebhookService;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class TaskService
@@ -33,7 +34,10 @@ class TaskService
             ->with(['project', 'assignees', 'parent:id,key'])
             ->withCount('attachments')
             ->when(! empty($filters['project']), function ($q) use ($filters): void {
-                $q->whereHas('project', fn ($pq) => $pq->where('slug', $filters['project'])->orWhere('id', $filters['project']));
+                $project = (string) $filters['project'];
+                $q->whereHas('project', fn ($pq) => $pq
+                    ->where('slug', $project)
+                    ->when(Str::isUuid($project), fn ($uuidQuery) => $uuidQuery->orWhere('id', $project)));
             })
             ->when(! empty($filters['status']), fn ($q) => $q->where('status', strtoupper($filters['status'])))
             ->when(! empty($filters['priority']), fn ($q) => $q->where('priority', strtoupper($filters['priority'])))
@@ -102,7 +106,11 @@ class TaskService
             : (TaskStatus::tryFrom((string) $task->status) ?? TaskStatus::Todo);
 
         if (isset($data['project'])) {
-            $project = Project::query()->where('slug', $data['project'])->orWhere('id', $data['project'])->first();
+            $projectValue = (string) $data['project'];
+            $project = Project::query()
+                ->where('slug', $projectValue)
+                ->when(Str::isUuid($projectValue), fn ($q) => $q->orWhere('id', $projectValue))
+                ->first();
             if ($project === null) {
                 throw ValidationException::withMessages(['project' => 'Wskazany projekt nie istnieje w tej organizacji.']);
             }

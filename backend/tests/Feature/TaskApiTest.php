@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\OrganizationRole;
+use App\Models\Project;
 
 it('handles full task lifecycle: keys, subtasks, notes, links, time tracking, assignees, and audit', function (): void {
     $tenant = createTenantFixture('org-tasks', 'tasks', 'TAS');
@@ -84,4 +85,59 @@ it('handles full task lifecycle: keys, subtasks, notes, links, time tracking, as
     // Delete note and unlink
     $this->withToken($tenant['token'])->deleteJson("/api/tasks/{$t1['id']}/notes/{$noteId}")->assertOk();
     $this->withToken($tenant['token'])->deleteJson("/api/tasks/{$t1['id']}/links/{$sub['id']}")->assertOk();
+});
+
+it('filters tasks by non-UUID project slug and aggregates time without order by', function (): void {
+    $tenant = createTenantFixture('org-p1', 'p1', 'P1');
+
+    Project::query()->create([
+        'organization_id' => $tenant['org']->id,
+        'slug' => 'infra',
+        'name' => 'Infra',
+        'prefix' => 'INF',
+        'color' => 'blue',
+        'is_active' => true,
+    ]);
+
+    $taskId = $this->withToken($tenant['token'])
+        ->postJson('/api/tasks', ['project' => 'p1', 'title' => 'Task in p1'])
+        ->assertCreated()
+        ->json('data.id');
+
+    $this->withToken($tenant['token'])
+        ->postJson('/api/tasks', ['project' => 'infra', 'title' => 'Task in infra'])
+        ->assertCreated();
+
+    $this->withToken($tenant['token'])
+        ->postJson("/api/tasks/{$taskId}/time", ['minutes' => 30, 'note' => 'First'])
+        ->assertCreated();
+    $this->withToken($tenant['token'])
+        ->postJson("/api/tasks/{$taskId}/time", ['minutes' => 15, 'note' => 'Second'])
+        ->assertCreated();
+
+    $this->withToken($tenant['token'])
+        ->getJson('/api/tasks?project=p1')
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $taskId);
+
+    $this->withToken($tenant['token'])
+        ->getJson('/api/tasks?project='.$tenant['project']->id)
+        ->assertOk()
+        ->assertJsonCount(1, 'data');
+
+    $this->withToken($tenant['token'])
+        ->patchJson("/api/tasks/{$taskId}", ['project' => 'infra'])
+        ->assertOk();
+
+    $this->withToken($tenant['token'])
+        ->getJson('/api/tasks?project=p1')
+        ->assertOk()
+        ->assertJsonCount(0, 'data');
+
+    $this->withToken($tenant['token'])
+        ->getJson("/api/tasks/{$taskId}")
+        ->assertOk()
+        ->assertJsonPath('data.time.logged_min', 45)
+        ->assertJsonPath('data.time.entries', 2);
 });
