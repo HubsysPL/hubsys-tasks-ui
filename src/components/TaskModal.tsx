@@ -149,7 +149,6 @@ export function TaskModal({
       onClose();
     } catch (err: unknown) {
       reportError('Błąd usuwania', err);
-      setConfirmDelete(false);
     } finally {
       setSaving(false);
     }
@@ -174,23 +173,6 @@ export function TaskModal({
         </div>
 
         <div className="p-6 space-y-4">
-          {error && (
-            <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs font-semibold flex items-center justify-between gap-2">
-              <span>⚠ {error}</span>
-              <button type="button" onClick={() => setError(null)} className="text-rose-400 hover:text-rose-700">×</button>
-            </div>
-          )}
-
-          {confirmDelete && task?.id && (
-            <InlineConfirm
-              message={`Czy na pewno chcesz usunąć zadanie ${task.key || task.id}?`}
-              confirmLabel="Usuń zadanie"
-              busy={saving}
-              onCancel={() => setConfirmDelete(false)}
-              onConfirm={handleDelete}
-            />
-          )}
-
           <div>
             <label className="label block mb-1">Tytuł *</label>
             <input
@@ -399,24 +381,42 @@ export function TaskModal({
           }}
         />
 
-        <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2 sticky bottom-0">
-          {!isNew && task?.id && canEdit ? (
-            <button type="button" onClick={() => setConfirmDelete(true)} disabled={saving} className="btn-danger">
-              Usuń
-            </button>
-          ) : (
-            <div />
+        <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 sticky bottom-0 space-y-2">
+          {error && (
+            <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs font-semibold flex items-center justify-between gap-2">
+              <span>⚠ {error}</span>
+              <button type="button" onClick={() => setError(null)} className="text-rose-400 hover:text-rose-700">×</button>
+            </div>
           )}
-          <div className="flex gap-2">
-            <button type="button" onClick={onClose} className="btn-ghost">
-              {canEdit ? 'Anuluj' : 'Zamknij'}
-            </button>
-            {canEdit && (
-              <button type="button" onClick={handleSave} disabled={saving || !form.title} className="btn-primary">
-                {saving ? 'Zapisywanie...' : 'Zapisz'}
-              </button>
-            )}
-          </div>
+          {confirmDelete && task?.id && canEdit ? (
+            <InlineConfirm
+              message={`Czy na pewno chcesz usunąć zadanie ${task.key || task.id}?`}
+              confirmLabel="Usuń zadanie"
+              busy={saving}
+              onCancel={() => setConfirmDelete(false)}
+              onConfirm={handleDelete}
+            />
+          ) : (
+            <div className="flex items-center justify-between gap-2">
+              {!isNew && task?.id && canEdit ? (
+                <button type="button" onClick={() => { setError(null); setConfirmDelete(true); }} disabled={saving} className="btn-danger">
+                  Usuń
+                </button>
+              ) : (
+                <div />
+              )}
+              <div className="flex gap-2">
+                <button type="button" onClick={onClose} className="btn-ghost">
+                  {canEdit ? 'Anuluj' : 'Zamknij'}
+                </button>
+                {canEdit && (
+                  <button type="button" onClick={handleSave} disabled={saving || !form.title} className="btn-primary">
+                    {saving ? 'Zapisywanie...' : 'Zapisz'}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>
