@@ -142,7 +142,9 @@ function tasksV2Request(
         $raw = curl_exec($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $err = curl_error($ch);
-        curl_close($ch);
+        if (PHP_VERSION_ID < 80000) {
+            curl_close($ch);
+        }
 
         if ($raw === false) {
             throw new RuntimeException("Połączenie z {$url} nie powiodło się: {$err}");
