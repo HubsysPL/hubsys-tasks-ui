@@ -120,6 +120,13 @@ function tasksV2Request(
     if ($orgId !== null && trim($orgId) !== '') {
         $headers[] = 'X-Organization: ' . trim($orgId);
     }
+    $agentName = getenv('TASKS_AGENT_NAME');
+    if (is_string($agentName)) {
+        $trimmedAgent = trim($agentName);
+        if ($trimmedAgent !== '' && ! in_array(strtolower($trimmedAgent), ['unknown', 'mcp:unknown', 'agent:unknown'], true)) {
+            $headers[] = 'X-Agent-Name: ' . substr($trimmedAgent, 0, 64);
+        }
+    }
 
     $jsonBody = null;
     if ($body !== null) {

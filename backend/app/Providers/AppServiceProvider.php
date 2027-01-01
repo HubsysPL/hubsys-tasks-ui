@@ -15,7 +15,10 @@ use App\Policies\ProjectPolicy;
 use App\Policies\ProjectSharePolicy;
 use App\Policies\TaskPolicy;
 use App\Services\TenantContext;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -33,5 +36,14 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(ApiKey::class, ApiKeyPolicy::class);
         Gate::policy(ProjectShare::class, ProjectSharePolicy::class);
         Gate::policy(Attachment::class, AttachmentPolicy::class);
+
+        RateLimiter::for('mcp', function (Request $request): Limit {
+            $token = $request->bearerToken();
+            $key = $token
+                ? 'mcp:tok:'.hash('sha256', $token)
+                : ($request->user()?->id ? 'mcp:usr:'.$request->user()->id : 'mcp:ip:'.($request->ip() ?? 'unknown'));
+
+            return Limit::perMinute(60)->by($key);
+        });
     }
 }

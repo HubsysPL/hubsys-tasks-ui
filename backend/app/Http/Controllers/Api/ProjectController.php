@@ -46,9 +46,9 @@ class ProjectController extends Controller
     {
         Gate::forUser($this->tenant->user())->authorize('view', $project);
 
-        $project->load('parent')->loadCount([
-            'tasks as task_count',
-            'tasks as done_count' => fn ($q) => $q->where('status', 'DONE'),
+        $project->load(['parent', 'defaultAssignee'])->loadCount([
+            'tasks as task_count' => fn ($q) => $q->whereNull('archived_at'),
+            'tasks as done_count' => fn ($q) => $q->whereNull('archived_at')->where('status', 'DONE'),
         ]);
 
         return response()->json([

@@ -36,17 +36,48 @@ TASKS_BIN = (
     or shutil.which("tasks")
     or str(Path(__file__).resolve().parent / "tasks")
 )
-AGENT_NAME = (
-    os.environ.get("TASKS_AGENT_NAME")
-    or f"mcp:{os.environ.get('MCP_CLIENT', 'unknown')}"
-)
+def _sanitize_agent_name(raw: Optional[str]) -> Optional[str]:
+    if not raw:
+        return None
+    cleaned = "".join(ch if (ch.isalnum() or ch in "._:@/-") else "-" for ch in raw.strip()).strip("-")
+    if not cleaned or cleaned.lower() in {"unknown", "mcp:unknown", "agent:unknown", "anonymous"}:
+        return None
+    return cleaned[:64]
+
+
+def resolve_agent_name(ctx: Any = None) -> str:
+    env_agent = _sanitize_agent_name(os.environ.get("TASKS_AGENT_NAME"))
+    if env_agent:
+        return env_agent
+
+    mcp_client = _sanitize_agent_name(os.environ.get("MCP_CLIENT"))
+    if mcp_client:
+        return mcp_client if ":" in mcp_client else f"mcp:{mcp_client}"
+
+    # Extract clientInfo.name from the MCP initialize handshake when available
+    try:
+        client_params = getattr(getattr(ctx, "session", None), "client_params", None)
+        client_info = getattr(client_params, "clientInfo", None)
+        client_name = _sanitize_agent_name(getattr(client_info, "name", None))
+        if client_name:
+            return client_name if ":" in client_name else f"mcp:{client_name}"
+    except Exception:
+        pass
+
+    user = _sanitize_agent_name(os.environ.get("USER") or os.environ.get("LOGNAME"))
+    return f"mcp:stdio-{user}" if user else "mcp:stdio"
+
+
+_ACTIVE_AGENT_NAME: str = resolve_agent_name()
 
 
 def run_tasks(args: List[str], timeout: int = 15) -> Dict[str, Any]:
     cmd = [TASKS_BIN] + list(args)
+    env = os.environ.copy()
+    env["TASKS_AGENT_NAME"] = _ACTIVE_AGENT_NAME
     try:
         result = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=timeout, check=False
+            cmd, capture_output=True, text=True, timeout=timeout, check=False, env=env
         )
         return {
             "ok": result.returncode == 0,
@@ -73,7 +104,7 @@ def rpc(method: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
 
 
 def result_payload(data: Any, hint: Optional[str] = None) -> CallToolResult:
-    payload = {"agent": AGENT_NAME, "data": data}
+    payload = {"agent": _ACTIVE_AGENT_NAME, "data": data}
     if hint:
         payload["hint"] = hint
     return CallToolResult(
@@ -233,6 +264,8 @@ async def list_tools(ctx, params) -> ListToolsResult:
 
 
 async def call_tool(ctx, params) -> CallToolResult:
+    global _ACTIVE_AGENT_NAME
+    _ACTIVE_AGENT_NAME = resolve_agent_name(ctx)
     name = params.name
     arguments = params.arguments or {}
     try:
@@ -292,7 +325,7 @@ def _tasks_context() -> List[TextContent]:
 
     return result_payload(
         {
-            "agent": AGENT_NAME,
+            "agent": _ACTIVE_AGENT_NAME,
             "in_progress": in_progress[:10],
             "blocked": blocked[:10],
             "today_done": today_done[:10],

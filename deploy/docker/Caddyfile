@@ -18,9 +18,9 @@
 		-X-Powered-By
 	}
 
-	# Laravel API and framework healthcheck (/api, /api/*, /up)
+	# Laravel API, MCP 2.0 Streamable HTTP, discovery files, and healthcheck
 	@laravel {
-		path /up /api /api/*
+		path /up /api /api/* /mcp /.well-known/* /llms.txt /llms-full.txt
 	}
 
 	handle @laravel {

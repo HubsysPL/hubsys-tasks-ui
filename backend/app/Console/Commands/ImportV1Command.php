@@ -13,6 +13,7 @@ use App\Models\TaskLink;
 use App\Models\TaskNote;
 use App\Models\TimeEntry;
 use App\Models\User;
+use App\Services\TaskKeyGenerator;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -196,7 +197,7 @@ class ImportV1Command extends Command
                 'organization_id' => $org->id,
                 'slug' => $slug,
                 'name' => (string) ($row['name'] ?? $slug),
-                'prefix' => strtoupper(trim((string) ($row['prefix'] ?? substr($slug, 0, 3)))),
+                'prefix' => TaskKeyGenerator::resolvePrefix($slug, isset($row['prefix']) ? (string) $row['prefix'] : null),
                 'color' => (string) ($row['color'] ?? 'blue'),
                 'status' => ProjectStatus::tryFrom((string) ($row['status'] ?? 'active')) ?? ProjectStatus::Active,
                 'is_active' => filter_var($row['is_active'] ?? true, FILTER_VALIDATE_BOOLEAN),
@@ -270,7 +271,7 @@ class ImportV1Command extends Command
                         'organization_id' => $org->id,
                         'slug' => $projectSlug,
                         'name' => Str::headline($projectSlug),
-                        'prefix' => strtoupper(substr($projectSlug, 0, 3)),
+                        'prefix' => TaskKeyGenerator::defaultPrefixForSlug($projectSlug),
                         'color' => 'slate',
                         'status' => ProjectStatus::Active,
                         'is_active' => true,

@@ -40,6 +40,7 @@ class StoreProjectRequest extends FormRequest
             'matrix_room_id' => ['nullable', 'string', 'max:255'],
             'sort_order' => ['nullable', 'integer', 'min:0'],
             'parent_slug' => ['nullable', 'string', 'max:64'],
+            'default_assignee_id' => ['nullable', 'uuid', 'exists:users,id'],
             'sprint_deadline' => ['nullable', 'date'],
         ];
     }

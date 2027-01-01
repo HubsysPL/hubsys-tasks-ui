@@ -10,9 +10,11 @@ class StatsService
 {
     public function summary(): array
     {
-        $total = Task::query()->count();
+        $total = Task::query()->notArchived()->count();
+        $archived = Task::query()->archived()->count();
 
         $byStatus = Task::query()
+            ->notArchived()
             ->selectRaw('status, COUNT(*) as aggregate')
             ->groupBy('status')
             ->pluck('aggregate', 'status')
@@ -20,6 +22,7 @@ class StatsService
             ->all();
 
         $byPriority = Task::query()
+            ->notArchived()
             ->selectRaw('priority, COUNT(*) as aggregate')
             ->groupBy('priority')
             ->pluck('aggregate', 'priority')
@@ -27,12 +30,13 @@ class StatsService
             ->all();
 
         $byProject = Project::query()
-            ->withCount('tasks')
+            ->withCount(['tasks' => fn ($q) => $q->whereNull('archived_at')])
             ->get()
             ->mapWithKeys(fn (Project $p) => [$p->slug => (int) $p->tasks_count])
             ->all();
 
         $recent = Task::query()
+            ->notArchived()
             ->with(['project', 'assignees', 'parent:id,key'])
             ->latest()
             ->limit(5)
@@ -40,6 +44,7 @@ class StatsService
 
         return [
             'total' => $total,
+            'archived' => $archived,
             'by_status' => $byStatus,
             'by_project' => $byProject,
             'by_priority' => $byPriority,

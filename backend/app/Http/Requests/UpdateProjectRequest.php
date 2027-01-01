@@ -29,6 +29,7 @@ class UpdateProjectRequest extends FormRequest
             'matrix_room_id' => ['sometimes', 'nullable', 'string', 'max:255'],
             'sort_order' => ['sometimes', 'integer', 'min:0'],
             'parent_slug' => ['sometimes', 'nullable', 'string', 'max:64'],
+            'default_assignee_id' => ['sometimes', 'nullable', 'uuid', 'exists:users,id'],
             'sprint_deadline' => ['sometimes', 'nullable', 'date'],
         ];
     }

@@ -50,6 +50,8 @@ class TaskResource extends JsonResource
             ])->values()->all()),
             'attachments_count' => $this->whenCounted('attachments'),
             'completed_at' => $this->completed_at?->toIso8601String(),
+            'archived_at' => $this->archived_at?->toIso8601String(),
+            'is_archived' => $this->archived_at !== null,
             'created_at' => $this->created_at?->toIso8601String(),
             'updated_at' => $this->updated_at?->toIso8601String(),
         ];

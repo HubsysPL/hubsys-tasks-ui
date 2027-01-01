@@ -19,6 +19,7 @@ class Project extends Model
     protected $fillable = [
         'organization_id',
         'parent_id',
+        'default_assignee_id',
         'slug',
         'name',
         'prefix',
@@ -48,6 +49,11 @@ class Project extends Model
     public function parent(): BelongsTo
     {
         return $this->belongsTo(self::class, 'parent_id');
+    }
+
+    public function defaultAssignee(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'default_assignee_id');
     }
 
     public function children(): HasMany

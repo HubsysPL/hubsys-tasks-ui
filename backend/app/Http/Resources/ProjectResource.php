@@ -27,6 +27,12 @@ class ProjectResource extends JsonResource
             'sort_order' => $this->sort_order,
             'parent_id' => $this->parent_id,
             'parent_slug' => $this->whenLoaded('parent', fn () => $this->parent?->slug),
+            'default_assignee_id' => $this->default_assignee_id,
+            'default_assignee' => $this->whenLoaded('defaultAssignee', fn () => $this->defaultAssignee ? [
+                'id' => $this->defaultAssignee->id,
+                'name' => $this->defaultAssignee->name,
+                'avatar_url' => $this->defaultAssignee->avatar_url,
+            ] : null),
             'sprint_deadline' => $this->sprint_deadline?->toIso8601String(),
             'task_count' => (int) ($this->task_count ?? 0),
             'done_count' => (int) ($this->done_count ?? 0),

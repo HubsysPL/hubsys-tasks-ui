@@ -29,6 +29,9 @@ class StoreTaskRequest extends FormRequest
             'estimate_min' => ['nullable', 'integer', 'min:1', 'max:100000'],
             'due_date' => ['nullable', 'date'],
             'assignee' => ['nullable', 'string', 'max:120'],
+            'assignee_id' => ['nullable', 'uuid', 'exists:users,id'],
+            'assignee_ids' => ['nullable', 'array'],
+            'assignee_ids.*' => ['uuid', 'exists:users,id'],
         ];
     }
 }

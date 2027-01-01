@@ -26,7 +26,7 @@ class TaskController extends Controller
     {
         Gate::forUser($this->tenant->user())->authorize('viewAny', Task::class);
 
-        $items = $this->tasks->list($request->only(['project', 'status', 'priority', 'q']));
+        $items = $this->tasks->list($request->only(['project', 'status', 'priority', 'q', 'archived']));
 
         return response()->json([
             'data' => TaskResource::collection($items)->resolve(),
@@ -118,14 +118,47 @@ class TaskController extends Controller
         ], 201);
     }
 
+    public function archive(Task $task): JsonResponse
+    {
+        Gate::forUser($this->tenant->user())->authorize('update', $task);
+
+        $archived = $this->tasks->archive($task);
+
+        return response()->json([
+            'ok' => true,
+            'data' => TaskResource::make($archived)->resolve(),
+        ]);
+    }
+
+    public function unarchive(Task $task): JsonResponse
+    {
+        Gate::forUser($this->tenant->user())->authorize('update', $task);
+
+        $restored = $this->tasks->unarchive($task);
+
+        return response()->json([
+            'ok' => true,
+            'data' => TaskResource::make($restored)->resolve(),
+        ]);
+    }
+
     public function destroy(Task $task): JsonResponse
     {
         Gate::forUser($this->tenant->user())->authorize('delete', $task);
 
         $id = $task->id;
-        $this->tasks->delete($task);
+        $outcome = $this->tasks->delete($task);
 
-        return response()->json(['ok' => true, 'deleted' => $id]);
+        if ($outcome['archived']) {
+            return response()->json([
+                'ok' => true,
+                'archived' => true,
+                'deleted' => $id,
+                'data' => TaskResource::make($task->fresh(['project', 'assignees', 'parent:id,key']))->resolve(),
+            ]);
+        }
+
+        return response()->json(['ok' => true, 'archived' => false, 'deleted' => $id]);
     }
 
     private function resolveProject(?string $identifier): Project

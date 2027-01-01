@@ -42,6 +42,11 @@ class AuthenticateApiActor
             $this->tenant->setApiKey($apiKey);
             $this->tenant->setOrganization($apiKey->organization);
 
+            $agentHeader = $request->header('X-Agent-Name') ?? $request->header('MCP-Client-Name');
+            if (is_string($agentHeader) && trim($agentHeader) !== '') {
+                $this->tenant->setAgentOverride($agentHeader);
+            }
+
             if ($apiKey->user !== null) {
                 $this->tenant->setUser($apiKey->user);
                 Auth::setUser($apiKey->user);

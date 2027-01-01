@@ -70,14 +70,21 @@ class ApiKeyService
 
     private function formatAgentName(string $name, ApiKeyType $type): string
     {
-        if ($type === ApiKeyType::Pat && ! str_starts_with($name, 'pat:')) {
-            return 'pat:'.$name;
+        $clean = trim($name);
+        $lower = strtolower($clean);
+
+        if ($clean === '' || in_array($lower, ['unknown', 'mcp:unknown', 'agent:unknown', 'anonymous'], true)) {
+            return $type === ApiKeyType::Pat ? 'pat:unnamed' : 'agent:unnamed';
         }
 
-        if ($type === ApiKeyType::Agent && ! str_starts_with($name, 'agent:') && ! str_starts_with($name, 'mcp:')) {
-            return 'agent:'.$name;
+        if ($type === ApiKeyType::Pat && ! str_starts_with($lower, 'pat:')) {
+            return 'pat:'.$clean;
         }
 
-        return $name;
+        if ($type === ApiKeyType::Agent && ! str_starts_with($lower, 'agent:') && ! str_starts_with($lower, 'mcp:')) {
+            return 'agent:'.$clean;
+        }
+
+        return $clean;
     }
 }

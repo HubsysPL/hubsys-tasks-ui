@@ -20,6 +20,16 @@ return [
         'disk' => env('TASKS_ATTACHMENTS_DISK', 'local'),
         'max_size_kb' => (int) env('TASKS_ATTACHMENT_MAX_KB', 10240),
     ],
+    'archive' => [
+        'disk' => env('TASKS_ARCHIVE_DISK', 'r2'),
+        'export_after_days' => (int) env('TASKS_ARCHIVE_EXPORT_AFTER_DAYS', 7),
+        'retention_days' => (int) env('TASKS_ARCHIVE_RETENTION_DAYS', 180),
+    ],
+    'exports' => [
+        'disk' => env('TASKS_EXPORTS_DISK', 'local'),
+        'queue' => env('TASKS_EXPORTS_QUEUE', 'default'),
+        'ttl_hours' => (int) env('TASKS_EXPORTS_TTL_HOURS', 24),
+    ],
     'notifications' => [
         'flow_enabled' => filter_var(env('TASKS_FLOW_NOTIFICATIONS', true), FILTER_VALIDATE_BOOLEAN),
         'default_flow_target' => env('TASKS_FLOW_DEFAULT_TARGET'),

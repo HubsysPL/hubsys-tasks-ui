@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\ApiKeyController;
 use App\Http\Controllers\Api\AttachmentController;
 use App\Http\Controllers\Api\AuditLogController;
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\ExportJobController;
 use App\Http\Controllers\Api\HealthController;
 use App\Http\Controllers\Api\NotificationSettingsController;
 use App\Http\Controllers\Api\OAuthController;
@@ -14,6 +15,7 @@ use App\Http\Controllers\Api\ProjectShareController;
 use App\Http\Controllers\Api\PublicProjectController;
 use App\Http\Controllers\Api\SearchController;
 use App\Http\Controllers\Api\StatsController;
+use App\Http\Controllers\Api\TaskArchiveController;
 use App\Http\Controllers\Api\TaskAssigneeController;
 use App\Http\Controllers\Api\TaskController;
 use App\Http\Controllers\Api\TaskLinkController;
@@ -85,6 +87,8 @@ Route::middleware(['auth.api:required', 'session.origin', 'tenant'])->group(func
     Route::patch('/tasks/{task}', [TaskController::class, 'update']);
     Route::delete('/tasks/{task}', [TaskController::class, 'destroy']);
     Route::post('/tasks/{task}/move', [TaskController::class, 'move']);
+    Route::post('/tasks/{task}/archive', [TaskController::class, 'archive']);
+    Route::post('/tasks/{task}/unarchive', [TaskController::class, 'unarchive']);
     Route::post('/tasks/{task}/subtasks', [TaskController::class, 'storeSubtask']);
 
     // Task notes
@@ -120,4 +124,13 @@ Route::middleware(['auth.api:required', 'session.origin', 'tenant'])->group(func
     Route::get('/search', SearchController::class);
     Route::get('/stats', StatsController::class);
     Route::get('/audit', AuditLogController::class);
+
+    // R2 task archive batches & queued workspace exports (.zip / .tar.gz)
+    Route::get('/archives', [TaskArchiveController::class, 'index']);
+    Route::get('/archives/{archiveBatch}/download', [TaskArchiveController::class, 'download']);
+
+    Route::get('/exports', [ExportJobController::class, 'index']);
+    Route::post('/exports', [ExportJobController::class, 'store']);
+    Route::get('/exports/{exportJob}', [ExportJobController::class, 'show']);
+    Route::get('/exports/{exportJob}/download', [ExportJobController::class, 'download']);
 });

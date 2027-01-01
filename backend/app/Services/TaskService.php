@@ -30,9 +30,13 @@ class TaskService
 
     public function list(array $filters = []): Collection
     {
+        $archivedFilter = strtolower(trim((string) ($filters['archived'] ?? '')));
+
         return Task::query()
             ->with(['project', 'assignees', 'parent:id,key'])
             ->withCount('attachments')
+            ->when($archivedFilter === 'only' || $archivedFilter === 'true' || $archivedFilter === '1', fn ($q) => $q->archived())
+            ->when($archivedFilter === '' || $archivedFilter === 'false' || $archivedFilter === '0', fn ($q) => $q->notArchived())
             ->when(! empty($filters['project']), function ($q) use ($filters): void {
                 $project = (string) $filters['project'];
                 $q->whereHas('project', fn ($pq) => $pq
@@ -70,6 +74,22 @@ class TaskService
             $key = $this->keyGenerator->nextForProject($project);
             $status = TaskStatus::tryFrom(strtoupper((string) ($data['status'] ?? 'TODO'))) ?? TaskStatus::Todo;
 
+            $explicitAssigneeName = isset($data['assignee']) && trim((string) $data['assignee']) !== ''
+                ? trim((string) $data['assignee'])
+                : null;
+            $explicitAssigneeUsers = $this->resolveExplicitAssigneeUsers($project, $data);
+            $hasExplicitAssignee = $explicitAssigneeName !== null || $explicitAssigneeUsers !== [];
+
+            $assignedUsers = $explicitAssigneeUsers;
+            if (! $hasExplicitAssignee && $project->default_assignee_id !== null) {
+                $defaultAssignee = User::query()->find($project->default_assignee_id);
+                if ($defaultAssignee !== null && $defaultAssignee->belongsToOrganization($project->organization_id)) {
+                    $assignedUsers = [$defaultAssignee];
+                }
+            }
+
+            $assigneeName = $explicitAssigneeName ?? ($assignedUsers[0]->name ?? null);
+
             $task = Task::query()->create([
                 'organization_id' => $project->organization_id,
                 'project_id' => $project->id,
@@ -85,14 +105,22 @@ class TaskService
                 'estimate_min' => $data['estimate_min'] ?? null,
                 'due_date' => $data['due_date'] ?? null,
                 'agent_name' => $this->tenant->actorName(),
-                'assignee_name' => $data['assignee'] ?? null,
+                'assignee_name' => $assigneeName,
                 'completed_at' => $status === TaskStatus::Done ? now() : null,
             ]);
 
+            if ($assignedUsers !== []) {
+                $task->assignees()->syncWithoutDetaching(array_map(fn (User $u) => $u->id, $assignedUsers));
+            }
+
             $task->load(['project', 'assignees', 'parent:id,key'])->loadCount('attachments');
 
-            $this->audit->record('task.created', 'task', $task->id, null, $task->only(['key', 'title', 'status', 'priority']));
+            $this->audit->record('task.created', 'task', $task->id, null, $task->only(['key', 'title', 'status', 'priority', 'assignee_name']));
             $this->flowNotifications->notifyTaskCreated($task);
+
+            foreach ($assignedUsers as $assignedUser) {
+                $this->flowNotifications->notifyTaskAssigned($task, $assignedUser);
+            }
 
             return $task;
         });
@@ -129,6 +157,11 @@ class TaskService
             $data['completed_at'] = $nextStatus === TaskStatus::Done
                 ? ($task->completed_at ?? now())
                 : null;
+
+            if ($nextStatus !== TaskStatus::Done && $task->archived_at !== null) {
+                $data['archived_at'] = null;
+                $data['archived_by_user_id'] = null;
+            }
         }
 
         if (isset($data['priority'])) {
@@ -145,13 +178,128 @@ class TaskService
         return $task;
     }
 
-    public function delete(Task $task): void
+    /**
+     * Archiwizuje ukończone zadanie bez usuwania go z bazy danych.
+     */
+    public function archive(Task $task): Task
     {
+        $status = $task->status instanceof TaskStatus
+            ? $task->status
+            : TaskStatus::tryFrom((string) $task->status);
+
+        if ($status !== TaskStatus::Done) {
+            throw ValidationException::withMessages([
+                'status' => 'Do archiwum mogą trafić wyłącznie ukończone zadania (status DONE).',
+            ]);
+        }
+
+        if ($task->archived_at === null) {
+            $task->update([
+                'completed_at' => $task->completed_at ?? now(),
+                'archived_at' => now(),
+                'archived_by_user_id' => $this->tenant->user()?->id,
+            ]);
+
+            $this->audit->record('task.archived', 'task', $task->id, null, [
+                'key' => $task->key,
+                'archived_at' => $task->archived_at?->toIso8601String(),
+            ]);
+        }
+
+        $task->load(['project', 'assignees', 'parent:id,key'])->loadCount('attachments');
+
+        return $task;
+    }
+
+    /**
+     * Przywraca zarchiwizowane zadanie z powrotem na tablicę projektu.
+     */
+    public function unarchive(Task $task): Task
+    {
+        if ($task->archived_at !== null) {
+            $previousArchivedAt = $task->archived_at->toIso8601String();
+            $task->update([
+                'archived_at' => null,
+                'archived_by_user_id' => null,
+            ]);
+
+            $this->audit->record('task.unarchived', 'task', $task->id, ['archived_at' => $previousArchivedAt], [
+                'key' => $task->key,
+                'archived_at' => null,
+            ]);
+        }
+
+        $task->load(['project', 'assignees', 'parent:id,key'])->loadCount('attachments');
+
+        return $task;
+    }
+
+    /**
+     * Zgodnie z polityką retencji TAS-9: ukończone zadania trafiają do archiwum zamiast natychmiastowego
+     * usunięcia z bazy (zostają usunięte dopiero po eksporcie do R2 po 7 dniach).
+     *
+     * @return array{archived: bool, deleted: bool}
+     */
+    public function delete(Task $task): array
+    {
+        $status = $task->status instanceof TaskStatus
+            ? $task->status
+            : TaskStatus::tryFrom((string) $task->status);
+
+        if ($status === TaskStatus::Done) {
+            $this->archive($task);
+
+            return ['archived' => true, 'deleted' => false];
+        }
+
         $snapshot = $task->only(['key', 'title', 'status']);
         $id = $task->id;
         $task->delete();
 
         $this->audit->record('task.deleted', 'task', $id, $snapshot);
+
+        return ['archived' => false, 'deleted' => true];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return list<User>
+     */
+    private function resolveExplicitAssigneeUsers(Project $project, array $data): array
+    {
+        $ids = [];
+
+        if (! empty($data['assignee_id'])) {
+            $ids[] = (string) $data['assignee_id'];
+        }
+
+        if (! empty($data['assignee_ids']) && is_array($data['assignee_ids'])) {
+            foreach ($data['assignee_ids'] as $id) {
+                if (is_string($id) && $id !== '') {
+                    $ids[] = $id;
+                }
+            }
+        }
+
+        $ids = array_values(array_unique($ids));
+        if ($ids === []) {
+            return [];
+        }
+
+        $users = User::query()->whereIn('id', $ids)->get()->keyBy('id');
+        $resolved = [];
+
+        foreach ($ids as $id) {
+            $user = $users->get($id);
+            if ($user === null || ! $user->belongsToOrganization($project->organization_id)) {
+                throw ValidationException::withMessages([
+                    'assignee_id' => 'Wybrany użytkownik nie należy do tej organizacji.',
+                ]);
+            }
+            $resolved[] = $user;
+        }
+
+        return $resolved;
     }
 
     public function addNote(Task $task, string $content): TaskNote
