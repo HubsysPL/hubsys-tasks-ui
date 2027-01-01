@@ -112,6 +112,53 @@ export default function App() {
     api.invitations.myPending().then(setPendingInvitations).catch(() => setPendingInvitations([]));
   }, [user, activeOrgId]);
 
+  useEffect(() => {
+    if (!tasks.length) return;
+    const taskParam = new URLSearchParams(window.location.search).get('task');
+    if (!taskParam) return;
+    const linked = tasks.find(t => t.id === taskParam || t.key === taskParam);
+    if (linked) {
+      setOpenTask(linked);
+      setIsNewModal(false);
+    }
+  }, [tasks]);
+
+  useEffect(() => {
+    function onPopState() {
+      const taskParam = new URLSearchParams(window.location.search).get('task');
+      if (!taskParam) {
+        setOpenTask(null);
+        setIsNewModal(false);
+        return;
+      }
+      const linked = tasks.find(t => t.id === taskParam || t.key === taskParam);
+      if (linked) {
+        setOpenTask(linked);
+        setIsNewModal(false);
+      }
+    }
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [tasks]);
+
+  function openTaskDrawer(task: Task) {
+    setOpenTask(task);
+    setIsNewModal(false);
+    const url = new URL(window.location.href);
+    url.searchParams.set('task', task.key || task.id);
+    window.history.pushState({}, '', url.toString());
+  }
+
+  function closeTaskDrawer() {
+    setOpenTask(null);
+    setIsNewModal(false);
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('task')) {
+      url.searchParams.delete('task');
+      window.history.replaceState({}, '', url.toString());
+    }
+  }
+
   const projectsList = useMemo(() => {
     if (projects.length > 0) return projects.filter(p => p.is_active);
     if (!stats) return [];
@@ -311,13 +358,18 @@ export default function App() {
               if (!canWrite) return;
               updateStatus(id, status as TaskStatus);
             }}
-            onOpen={(t) => { setOpenTask(t); setIsNewModal(false); }}
+            onOpen={openTaskDrawer}
           />
         ) : (
           <TaskListView
             tasks={filtered}
             projects={projects}
-            onOpen={(t) => { setOpenTask(t); setIsNewModal(false); }}
+            canWrite={canWrite}
+            onOpen={openTaskDrawer}
+            onUpdate={async (id, data) => {
+              const updated = await updateTask(id, data);
+              setOpenTask(prev => (prev && prev.id === id ? { ...prev, ...updated } : prev));
+            }}
           />
         )}
       </main>
@@ -328,7 +380,7 @@ export default function App() {
           isNew={isNewModal}
           canEdit={canWrite}
           defaultProject={projectFilter && projectFilter !== 'null' ? projectFilter : undefined}
-          onClose={() => { setOpenTask(null); setIsNewModal(false); }}
+          onClose={closeTaskDrawer}
           onSave={handleSave}
           onDelete={deleteTask}
           onAssign={async (id, member) => {

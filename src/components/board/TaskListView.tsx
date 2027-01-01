@@ -6,10 +6,17 @@ import { UserAvatar } from '../common/UserAvatar';
 interface Props {
   tasks: Task[];
   projects: Project[];
+  canWrite: boolean;
   onOpen: (task: Task) => void;
+  onUpdate: (id: string, data: Partial<Task>) => Promise<void>;
 }
 
-export function TaskListView({ tasks, projects, onOpen }: Props) {
+export function TaskListView({ tasks, projects, canWrite, onOpen, onUpdate }: Props) {
+  async function updateInline(task: Task, data: Partial<Task>) {
+    if (!canWrite) return;
+    await onUpdate(task.id, data);
+  }
+
   return (
     <div className="card bg-white border border-slate-200 shadow-sm rounded-2xl overflow-hidden">
       <div className="overflow-x-auto">
@@ -64,16 +71,42 @@ export function TaskListView({ tasks, projects, onOpen }: Props) {
                         </div>
                       )}
                     </td>
-                    <td className="py-3 px-4">
-                      <span className={`badge ${STATUS_META[t.status]?.color} bg-slate-100 border border-slate-200`}>
-                        <span className={`w-1.5 h-1.5 rounded-full mr-1.5 ${STATUS_META[t.status]?.dot}`} />
-                        {STATUS_META[t.status]?.label || t.status}
-                      </span>
+                    <td className="py-3 px-4" onClick={e => e.stopPropagation()}>
+                      {canWrite ? (
+                        <select
+                          value={t.status}
+                          onChange={e => void updateInline(t, { status: e.target.value as Task['status'] })}
+                          className="text-[11px] font-bold bg-white border border-slate-200 rounded-lg px-2 py-1 text-slate-700 focus:outline-hidden focus:border-blue-500"
+                          title="Zmień status"
+                        >
+                          {Object.keys(STATUS_META).map(status => (
+                            <option key={status} value={status}>{STATUS_META[status as Task['status']].label}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className={`badge ${STATUS_META[t.status]?.color} bg-slate-100 border border-slate-200`}>
+                          <span className={`w-1.5 h-1.5 rounded-full mr-1.5 ${STATUS_META[t.status]?.dot}`} />
+                          {STATUS_META[t.status]?.label || t.status}
+                        </span>
+                      )}
                     </td>
-                    <td className="py-3 px-4">
-                      <span className={`badge ${PRIORITY_META[t.priority]?.badge}`}>
-                        {PRIORITY_META[t.priority]?.label || t.priority}
-                      </span>
+                    <td className="py-3 px-4" onClick={e => e.stopPropagation()}>
+                      {canWrite ? (
+                        <select
+                          value={t.priority}
+                          onChange={e => void updateInline(t, { priority: e.target.value as Task['priority'] })}
+                          className="text-[11px] font-bold bg-white border border-slate-200 rounded-lg px-2 py-1 text-slate-700 focus:outline-hidden focus:border-blue-500"
+                          title="Zmień priorytet"
+                        >
+                          {Object.keys(PRIORITY_META).map(priority => (
+                            <option key={priority} value={priority}>{PRIORITY_META[priority as Task['priority']].label}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className={`badge ${PRIORITY_META[t.priority]?.badge}`}>
+                          {PRIORITY_META[t.priority]?.label || t.priority}
+                        </span>
+                      )}
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">
                       {dl ? (

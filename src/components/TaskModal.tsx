@@ -157,8 +157,8 @@ export function TaskModal({
   const dl = parseDeadline(form.due_date);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm" onClick={onClose}>
-      <div className="card w-full max-w-2xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-[2px]" onClick={onClose}>
+      <div className="card w-full max-w-[620px] h-full max-h-screen overflow-y-auto rounded-none border-y-0 border-r-0 shadow-2xl" onClick={e => e.stopPropagation()}>
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between sticky top-0 bg-white z-10">
           <div className="flex items-center gap-3">
             {task?.id && <span className="badge bg-slate-100 text-slate-700 font-mono">{task.key || task.id}</span>}
