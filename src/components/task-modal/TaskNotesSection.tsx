@@ -82,7 +82,11 @@ export function TaskNotesSection({ notes, loading, canEdit, onAdd, onEdit, onDel
                     autoFocus
                     onKeyDown={e => {
                       if (e.key === 'Enter') commitEdit(n);
-                      else if (e.key === 'Escape') setEditingId(null);
+                      else if (e.key === 'Escape') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setEditingId(null);
+                      }
                     }}
                     onBlur={() => commitEdit(n)}
                     className="input w-full text-sm"
@@ -106,6 +110,7 @@ export function TaskNotesSection({ notes, loading, canEdit, onAdd, onEdit, onDel
                 <button
                   type="button"
                   onClick={() => onDelete(n.id)}
+                  aria-label="Usuń notatkę"
                   className="text-slate-400 hover:text-rose-600 text-sm shrink-0"
                   title="Usuń notatkę"
                 >

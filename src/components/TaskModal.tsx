@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   Task,
   TaskNote,
@@ -27,6 +27,7 @@ interface Props {
   task: Task | null;
   isNew: boolean;
   canEdit: boolean;
+  escapeDisabled?: boolean;
   onClose: () => void;
   onSave: (data: Partial<Task>) => Promise<Task>;
   onDelete: (id: string) => Promise<void>;
@@ -47,6 +48,7 @@ export function TaskModal({
   task,
   isNew,
   canEdit,
+  escapeDisabled = false,
   defaultProject,
   onClose,
   onSave,
@@ -99,24 +101,52 @@ export function TaskModal({
     setAttachments(attRes || []);
   }
 
+  const taskRef = useRef(task);
+  taskRef.current = task;
+  const projectsRef = useRef(projects);
+  projectsRef.current = projects;
+  const defaultProjectRef = useRef(defaultProject);
+  defaultProjectRef.current = defaultProject;
+
+  const taskId = task?.id ?? null;
+
   useEffect(() => {
     setError(null);
     setConfirmDelete(false);
-    if (task) {
-      setForm(task);
-      if (!isNew && task.id) {
+    setPendingFiles([]);
+    const currentTask = taskRef.current;
+    if (currentTask && !isNew) {
+      setForm(currentTask);
+      if (currentTask.id) {
         setLoadingNotes(true);
-        refreshDetails(task.id).finally(() => setLoadingNotes(false));
+        refreshDetails(currentTask.id).finally(() => setLoadingNotes(false));
       } else {
         setNotes([]); setSubtasks([]); setLinksOut([]); setLinksIn([]); setTimeEntries([]); setAttachments([]);
       }
-    } else {
-      const propProj = defaultProject && projects.find(p => p.slug.toLowerCase() === defaultProject.toLowerCase() && p.is_active);
-      const defaultProj = propProj ? propProj.slug : (projects.find(p => p.is_active)?.slug || '');
+    } else if (isNew) {
+      const currentProjects = projectsRef.current;
+      const currentDefaultProject = defaultProjectRef.current;
+      const propProj = currentDefaultProject && currentProjects.find(p => p.slug.toLowerCase() === currentDefaultProject.toLowerCase() && p.is_active);
+      const defaultProj = propProj ? propProj.slug : (currentProjects.find(p => p.is_active)?.slug || '');
       setForm({ project: defaultProj, status: 'TODO', priority: 'MEDIUM' });
       setNotes([]); setSubtasks([]); setLinksOut([]); setLinksIn([]); setTimeEntries([]); setAttachments([]);
     }
-  }, [task, isNew, projects, defaultProject]);
+  }, [taskId, isNew]);
+
+  useEffect(() => {
+    if ((!task && !isNew) || escapeDisabled) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key !== 'Escape' || e.defaultPrevented || saving) return;
+      e.preventDefault();
+      if (confirmDelete) {
+        setConfirmDelete(false);
+        return;
+      }
+      onClose();
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [task, isNew, escapeDisabled, saving, confirmDelete, onClose]);
 
   if (!task && !isNew) return null;
 
@@ -158,18 +188,32 @@ export function TaskModal({
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-[2px]" onClick={onClose}>
-      <div className="card w-full max-w-[620px] h-full max-h-screen overflow-y-auto rounded-none border-y-0 border-r-0 shadow-2xl" onClick={e => e.stopPropagation()}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={isNew ? 'Nowe zadanie' : task?.key ? `Zadanie ${task.key}` : 'Edycja zadania'}
+        className="card w-full max-w-[620px] h-full max-h-screen overflow-y-auto rounded-none border-y-0 border-r-0 shadow-2xl"
+        onClick={e => e.stopPropagation()}
+      >
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between sticky top-0 bg-white z-10">
-          <div className="flex items-center gap-3">
-            {task?.id && <span className="badge bg-slate-100 text-slate-700 font-mono">{task.key || task.id}</span>}
-            <h2 className="text-lg font-black">{isNew ? 'Nowe zadanie' : canEdit ? 'Edycja zadania' : 'Podgląd zadania'}</h2>
+          <div className="flex items-center gap-3 min-w-0">
+            {task?.id && <span className="badge bg-slate-100 text-slate-700 font-mono shrink-0">{task.key || task.id}</span>}
+            <h2 className="text-lg font-black truncate">{isNew ? 'Nowe zadanie' : canEdit ? 'Edycja zadania' : 'Podgląd zadania'}</h2>
             {!canEdit && (
-              <span className="badge bg-amber-100 text-amber-800 border border-amber-200 text-[10px]">
+              <span className="badge bg-amber-100 text-amber-800 border border-amber-200 text-[10px] shrink-0">
                 Tylko odczyt
               </span>
             )}
           </div>
-          <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-900 text-2xl leading-none">×</button>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Zamknij panel zadania"
+            title="Zamknij (Esc)"
+            className="text-slate-400 hover:text-slate-900 text-2xl leading-none px-1 shrink-0"
+          >
+            ×
+          </button>
         </div>
 
         <div className="p-6 space-y-4">
@@ -184,7 +228,7 @@ export function TaskModal({
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="label block mb-1">Projekt</label>
               <select className="input" value={form.project || ''} onChange={e => setField('project', e.target.value)} disabled={!canEdit}>
@@ -227,9 +271,11 @@ export function TaskModal({
             <input className="input" value={form.tags || ''} onChange={e => setField('tags', e.target.value)} placeholder="np. security,wdo" disabled={!canEdit} />
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
             <div>
-              <label className="label block mb-1">Estimate (minuty)</label>
+              <div className="flex items-center justify-between min-h-[20px] mb-1">
+                <label className="label">Estimate (minuty)</label>
+              </div>
               <input
                 className="input"
                 type="number"
@@ -241,16 +287,16 @@ export function TaskModal({
               />
             </div>
             <div>
-              <div className="flex items-center justify-between mb-1">
+              <div className="flex items-center justify-between gap-2 min-h-[20px] mb-1">
                 <label className="label">Termin wykonania (Deadline)</label>
                 {dl && (
-                  <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${dl.isOverdue ? 'bg-rose-100 text-rose-800' : dl.isUrgent ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'}`}>
+                  <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 ${dl.isOverdue ? 'bg-rose-100 text-rose-800' : dl.isUrgent ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'}`}>
                     {dl.label}
                   </span>
                 )}
               </div>
               <input
-                className="input"
+                className="input min-w-0"
                 type="datetime-local"
                 value={form.due_date ? form.due_date.substring(0, 16) : ''}
                 onChange={e => setField('due_date', e.target.value || null)}
@@ -312,13 +358,13 @@ export function TaskModal({
                 onAssign={async (memberName) => {
                   try {
                     const updated = await onAssign(task.id, memberName);
-                    setForm(prev => ({ ...prev, ...updated }));
+                    setForm(prev => ({ ...prev, assignees: updated.assignees, assignee: updated.assignee }));
                   } catch (err) { reportError('Błąd przydziału', err); }
                 }}
                 onUnassign={async (memberId) => {
                   try {
                     const updated = await onUnassign(task.id, memberId);
-                    setForm(prev => ({ ...prev, ...updated }));
+                    setForm(prev => ({ ...prev, assignees: updated.assignees, assignee: updated.assignee }));
                   } catch (err) { reportError('Błąd usuwania przydziału', err); }
                 }}
               />
@@ -383,9 +429,16 @@ export function TaskModal({
 
         <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 sticky bottom-0 space-y-2">
           {error && (
-            <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs font-semibold flex items-center justify-between gap-2">
+            <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs font-semibold flex items-center justify-between gap-2" role="alert">
               <span>⚠ {error}</span>
-              <button type="button" onClick={() => setError(null)} className="text-rose-400 hover:text-rose-700">×</button>
+              <button
+                type="button"
+                onClick={() => setError(null)}
+                aria-label="Zamknij komunikat błędu"
+                className="text-rose-400 hover:text-rose-700"
+              >
+                ×
+              </button>
             </div>
           )}
           {confirmDelete && task?.id && canEdit ? (

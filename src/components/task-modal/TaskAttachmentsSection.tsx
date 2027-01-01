@@ -100,6 +100,7 @@ export function TaskAttachmentsSection({
                 <button
                   type="button"
                   onClick={() => onRemovePending(idx)}
+                  aria-label={`Usuń wybrany załącznik ${file.name}`}
                   className="text-slate-400 hover:text-rose-600 text-sm shrink-0"
                   title="Usuń"
                 >
@@ -170,6 +171,7 @@ export function TaskAttachmentsSection({
                   <button
                     type="button"
                     onClick={() => setConfirmDeleteId(a.id)}
+                    aria-label={`Usuń załącznik ${a.filename}`}
                     className="text-slate-400 hover:text-rose-600 text-sm shrink-0"
                     title="Usuń"
                   >

@@ -131,6 +131,8 @@ export function TaskAssigneesSection({
                     type="button"
                     disabled={busy}
                     onClick={() => onUnassign(a.id)}
+                    aria-label={`Usuń przypisanie ${formatMemberName(a.name)}`}
+                    title="Usuń przypisanie"
                     className="text-slate-400 hover:text-rose-600 text-sm shrink-0"
                   >
                     ×

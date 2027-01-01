@@ -79,7 +79,13 @@ export function TaskLinksSection({ linksOut, linksIn, canEdit, onAdd, onRemove }
                 <span className="text-sm text-slate-700 truncate" dangerouslySetInnerHTML={{ __html: renderInlineMd(l.title) }} />
               </div>
               {canEdit && (
-                <button type="button" onClick={() => onRemove(l.id, l.link_type)} className="text-slate-400 hover:text-rose-600 text-sm shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onRemove(l.id, l.link_type)}
+                  aria-label={`Usuń powiązanie ${l.key || l.id}`}
+                  title="Usuń powiązanie"
+                  className="text-slate-400 hover:text-rose-600 text-sm shrink-0"
+                >
                   ×
                 </button>
               )}
@@ -95,7 +101,13 @@ export function TaskLinksSection({ linksOut, linksIn, canEdit, onAdd, onRemove }
                 <span className="text-sm text-slate-700 truncate" dangerouslySetInnerHTML={{ __html: renderInlineMd(l.title) }} />
               </div>
               {canEdit && (
-                <button type="button" onClick={() => onRemove(l.id, l.link_type)} className="text-slate-400 hover:text-rose-600 text-sm shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onRemove(l.id, l.link_type)}
+                  aria-label={`Usuń powiązanie ${l.key || l.id}`}
+                  title="Usuń powiązanie"
+                  className="text-slate-400 hover:text-rose-600 text-sm shrink-0"
+                >
                   ×
                 </button>
               )}

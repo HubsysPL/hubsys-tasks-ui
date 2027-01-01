@@ -112,7 +112,7 @@ export function BoardToolbar({
           <select
             value={quickPriority}
             onChange={e => onPriorityChange(e.target.value)}
-            className="text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-slate-700 focus:outline-hidden focus:border-blue-500"
+            className="text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
           >
             <option value="all">Wszystkie priorytety</option>
             <option value="CRITICAL">🔴 P1 PILNE</option>
@@ -124,7 +124,7 @@ export function BoardToolbar({
           <select
             value={quickAssignee}
             onChange={e => onAssigneeChange(e.target.value)}
-            className="text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-slate-700 focus:outline-hidden focus:border-blue-500"
+            className="text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
           >
             <option value="all">Wszyscy przypisani</option>
             {members.map(m => (

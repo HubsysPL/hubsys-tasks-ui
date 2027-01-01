@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, lazy, Suspense } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
 import { useAuth } from './hooks/useAuth';
 import { useTasks } from './hooks/useTasks';
 import { api } from './api';
@@ -75,6 +75,7 @@ export default function App() {
 
   const [openTask, setOpenTask] = useState<Task | null>(null);
   const [isNewModal, setIsNewModal] = useState(false);
+  const [deepLinkError, setDeepLinkError] = useState<string | null>(null);
   const [showProjects, setShowProjects] = useState(false);
   const [showProjectWizard, setShowProjectWizard] = useState(false);
   const [showMembers, setShowMembers] = useState(false);
@@ -112,44 +113,90 @@ export default function App() {
     api.invitations.myPending().then(setPendingInvitations).catch(() => setPendingInvitations([]));
   }, [user, activeOrgId]);
 
-  useEffect(() => {
-    if (!tasks.length) return;
+  const tasksRef = useRef<Task[]>(tasks);
+  tasksRef.current = tasks;
+  const openTaskRef = useRef<Task | null>(openTask);
+  openTaskRef.current = openTask;
+  const resolvedTaskParamRef = useRef<string | null>(null);
+
+  const resolveTaskFromUrl = useCallback(async (force = false) => {
+    if (!canLoadWorkspace) return;
     const taskParam = new URLSearchParams(window.location.search).get('task');
-    if (!taskParam) return;
-    const linked = tasks.find(t => t.id === taskParam || t.key === taskParam);
+    if (!taskParam) {
+      resolvedTaskParamRef.current = null;
+      setDeepLinkError(null);
+      if (force) {
+        setOpenTask(null);
+        setIsNewModal(false);
+      }
+      return;
+    }
+
+    const currentOpen = openTaskRef.current;
+    if (!force && currentOpen && (currentOpen.id === taskParam || currentOpen.key === taskParam)) {
+      resolvedTaskParamRef.current = taskParam;
+      return;
+    }
+
+    if (!force && resolvedTaskParamRef.current === taskParam) {
+      return;
+    }
+
+    const linked = tasksRef.current.find(t => t.id === taskParam || t.key === taskParam);
     if (linked) {
+      resolvedTaskParamRef.current = taskParam;
+      setDeepLinkError(null);
       setOpenTask(linked);
       setIsNewModal(false);
+      return;
     }
-  }, [tasks]);
+
+    if (!force && loading) return;
+
+    resolvedTaskParamRef.current = taskParam;
+    try {
+      const fetched = await api.getTask(taskParam);
+      const currentParam = new URLSearchParams(window.location.search).get('task');
+      if (currentParam !== taskParam) return;
+      setDeepLinkError(null);
+      setOpenTask(fetched);
+      setIsNewModal(false);
+    } catch (err: unknown) {
+      const currentParam = new URLSearchParams(window.location.search).get('task');
+      if (currentParam !== taskParam) return;
+      const msg = err instanceof Error ? err.message : 'Nie znaleziono zadania';
+      setDeepLinkError(`Nie można otworzyć zadania „${taskParam}”: ${msg}`);
+    }
+  }, [canLoadWorkspace, loading]);
+
+  useEffect(() => {
+    void resolveTaskFromUrl(false);
+  }, [resolveTaskFromUrl, tasks]);
 
   useEffect(() => {
     function onPopState() {
-      const taskParam = new URLSearchParams(window.location.search).get('task');
-      if (!taskParam) {
-        setOpenTask(null);
-        setIsNewModal(false);
-        return;
-      }
-      const linked = tasks.find(t => t.id === taskParam || t.key === taskParam);
-      if (linked) {
-        setOpenTask(linked);
-        setIsNewModal(false);
-      }
+      void resolveTaskFromUrl(true);
     }
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [tasks]);
+  }, [resolveTaskFromUrl]);
 
   function openTaskDrawer(task: Task) {
+    const taskKey = task.key || task.id;
+    resolvedTaskParamRef.current = taskKey;
+    setDeepLinkError(null);
     setOpenTask(task);
     setIsNewModal(false);
     const url = new URL(window.location.href);
-    url.searchParams.set('task', task.key || task.id);
-    window.history.pushState({}, '', url.toString());
+    if (url.searchParams.get('task') !== taskKey) {
+      url.searchParams.set('task', taskKey);
+      window.history.pushState({}, '', url.toString());
+    }
   }
 
   function closeTaskDrawer() {
+    resolvedTaskParamRef.current = null;
+    setDeepLinkError(null);
     setOpenTask(null);
     setIsNewModal(false);
     const url = new URL(window.location.href);
@@ -341,8 +388,21 @@ export default function App() {
 
       <main className="flex-1 max-w-[1800px] mx-auto w-full p-4">
         {error && (
-          <div className="card p-4 mb-4 border-rose-300 bg-rose-50">
+          <div className="card p-4 mb-4 border-rose-300 bg-rose-50" role="alert">
             <p className="text-sm text-rose-700 font-bold">⚠ {error}</p>
+          </div>
+        )}
+        {deepLinkError && (
+          <div className="card p-4 mb-4 border-amber-300 bg-amber-50 flex items-center justify-between gap-3" role="alert">
+            <p className="text-sm text-amber-800 font-bold">⚠ {deepLinkError}</p>
+            <button
+              type="button"
+              onClick={() => setDeepLinkError(null)}
+              aria-label="Zamknij komunikat"
+              className="text-amber-600 hover:text-amber-900 text-lg leading-none px-1"
+            >
+              ×
+            </button>
           </div>
         )}
         {loading ? (
@@ -379,6 +439,17 @@ export default function App() {
           task={openTask}
           isNew={isNewModal}
           canEdit={canWrite}
+          escapeDisabled={
+            showSearch
+            || showProjects
+            || showProjectWizard
+            || showMembers
+            || showProfile
+            || showNotifications
+            || showApiKeys
+            || showDocs
+            || Boolean(sharingProject)
+          }
           defaultProject={projectFilter && projectFilter !== 'null' ? projectFilter : undefined}
           onClose={closeTaskDrawer}
           onSave={handleSave}
@@ -480,7 +551,7 @@ export default function App() {
         tasks={tasks}
         projects={projectsList}
         members={members}
-        onSelectTask={(t) => { setOpenTask(t); setIsNewModal(false); }}
+        onSelectTask={openTaskDrawer}
         onSelectProject={setProjectFilter}
       />
 
