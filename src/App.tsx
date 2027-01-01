@@ -241,6 +241,20 @@ export default function App() {
 
   const backlogCount = useMemo(() => tasks.filter(t => !t.project).length, [tasks]);
 
+  const myTasksCount = useMemo(() => {
+    if (!user) return undefined;
+    const myName = formatMemberName(user.name);
+    const projectScoped = !projectFilter
+      ? tasks
+      : projectFilter === 'null'
+        ? tasks.filter(t => !t.project)
+        : tasks.filter(t => t.project === projectFilter);
+    return projectScoped.filter(
+      t => (t.assignees && t.assignees.some(a => formatMemberName(a.name) === myName))
+        || (t.assignee && formatMemberName(t.assignee) === myName),
+    ).length;
+  }, [tasks, projectFilter, user]);
+
   const activeProject = useMemo(
     () => (projectFilter && projectFilter !== 'null'
       ? projects.find(p => p.slug === projectFilter) ?? null
@@ -378,6 +392,8 @@ export default function App() {
         quickAssignee={quickAssignee}
         onAssigneeChange={setQuickAssignee}
         members={visibleMembers}
+        currentUser={user}
+        myTasksCount={myTasksCount}
         filteredCount={filtered.length}
         canWrite={canWrite}
         activeProject={activeProject}
@@ -423,12 +439,26 @@ export default function App() {
         ) : (
           <TaskListView
             tasks={filtered}
-            projects={projects}
+            projects={projects.length > 0 ? projects : projectsList}
+            members={members}
+            currentUser={user}
+            defaultProject={projectFilter && projectFilter !== 'null' ? projectFilter : undefined}
             canWrite={canWrite}
             onOpen={openTaskDrawer}
             onUpdate={async (id, data) => {
               const updated = await updateTask(id, data);
               setOpenTask(prev => (prev && prev.id === id ? { ...prev, ...updated } : prev));
+            }}
+            onCreate={createTask}
+            onAssign={async (id, member) => {
+              const updated = await assign(id, member);
+              setOpenTask(prev => (prev && prev.id === id ? { ...prev, ...updated } : prev));
+              return updated;
+            }}
+            onUnassign={async (id, memberId) => {
+              const updated = await unassign(id, memberId);
+              setOpenTask(prev => (prev && prev.id === id ? { ...prev, ...updated } : prev));
+              return updated;
             }}
           />
         )}

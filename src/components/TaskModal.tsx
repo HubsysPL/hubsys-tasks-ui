@@ -13,7 +13,7 @@ import {
   AuthUser,
 } from '../types';
 import { api } from '../api';
-import { parseDeadline } from '../utils';
+import { parseDeadline, toDateTimeLocalValue } from '../utils';
 import { InlineConfirm } from './common/InlineConfirm';
 import { TaskDescriptionField } from './task-modal/TaskDescriptionField';
 import { TaskSubtasksSection } from './task-modal/TaskSubtasksSection';
@@ -76,6 +76,7 @@ export function TaskModal({
   const [uploading, setUploading] = useState(false);
   const [loadingNotes, setLoadingNotes] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const reportError = (prefix: string, err: unknown) => {
@@ -192,31 +193,56 @@ export function TaskModal({
         role="dialog"
         aria-modal="true"
         aria-label={isNew ? 'Nowe zadanie' : task?.key ? `Zadanie ${task.key}` : 'Edycja zadania'}
-        className="card w-full max-w-[620px] h-full max-h-screen overflow-y-auto rounded-none border-y-0 border-r-0 shadow-2xl"
+        className={`card w-full h-full max-h-screen overflow-y-auto rounded-none border-y-0 border-r-0 shadow-2xl transition-[max-width] duration-200 flex flex-col ${
+          expanded ? 'max-w-none border-l-0' : 'max-w-[620px]'
+        }`}
         onClick={e => e.stopPropagation()}
       >
-        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between sticky top-0 bg-white z-10">
-          <div className="flex items-center gap-3 min-w-0">
-            {task?.id && <span className="badge bg-slate-100 text-slate-700 font-mono shrink-0">{task.key || task.id}</span>}
-            <h2 className="text-lg font-black truncate">{isNew ? 'Nowe zadanie' : canEdit ? 'Edycja zadania' : 'Podgląd zadania'}</h2>
-            {!canEdit && (
-              <span className="badge bg-amber-100 text-amber-800 border border-amber-200 text-[10px] shrink-0">
-                Tylko odczyt
-              </span>
-            )}
+        <div className="px-6 py-4 border-b border-slate-200 sticky top-0 bg-white z-10">
+          <div className={`flex items-center justify-between gap-3 ${expanded ? 'max-w-5xl mx-auto w-full' : ''}`}>
+            <div className="flex items-center gap-3 min-w-0">
+              {task?.id && <span className="badge bg-slate-100 text-slate-700 font-mono shrink-0">{task.key || task.id}</span>}
+              <h2 className="text-lg font-black truncate">{isNew ? 'Nowe zadanie' : canEdit ? 'Edycja zadania' : 'Podgląd zadania'}</h2>
+              {!canEdit && (
+                <span className="badge bg-amber-100 text-amber-800 border border-amber-200 text-[10px] shrink-0">
+                  Tylko odczyt
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setExpanded(prev => !prev)}
+                aria-label={expanded ? 'Zwiń do panelu bocznego' : 'Rozwiń do pełnego widoku'}
+                aria-pressed={expanded}
+                title={expanded ? 'Zwiń do panelu bocznego' : 'Rozwiń do pełnego widoku'}
+                className="hidden sm:inline-flex items-center justify-center p-1.5 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors"
+              >
+                {expanded ? (
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 9L4 4m0 0v4m0-4h4m7 5l5-5m0 0v4m0-4h-4M9 15l-5 5m0 0v-4m0 4h4m7-5l5 5m0 0v-4m0 4h-4" />
+                  </svg>
+                ) : (
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5v-4m0 4h-4m4 0l-5-5" />
+                  </svg>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Zamknij panel zadania"
+                title="Zamknij (Esc)"
+                className="text-slate-400 hover:text-slate-900 text-2xl leading-none px-1 shrink-0"
+              >
+                ×
+              </button>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Zamknij panel zadania"
-            title="Zamknij (Esc)"
-            className="text-slate-400 hover:text-slate-900 text-2xl leading-none px-1 shrink-0"
-          >
-            ×
-          </button>
         </div>
 
-        <div className="p-6 space-y-4">
+        <div className="flex-1">
+          <div className={`p-6 space-y-4 ${expanded ? 'max-w-5xl mx-auto w-full' : ''}`}>
           <div>
             <label className="label block mb-1">Tytuł *</label>
             <input
@@ -298,7 +324,7 @@ export function TaskModal({
               <input
                 className="input min-w-0"
                 type="datetime-local"
-                value={form.due_date ? form.due_date.substring(0, 16) : ''}
+                value={toDateTimeLocalValue(form.due_date)}
                 onChange={e => setField('due_date', e.target.value || null)}
                 disabled={!canEdit}
               />
@@ -396,38 +422,42 @@ export function TaskModal({
           )}
         </div>
 
-        <TaskAttachmentsSection
-          isNew={isNew}
-          canEdit={canEdit}
-          attachments={attachments}
-          pendingFiles={pendingFiles}
-          uploading={uploading}
-          onAddPending={files => setPendingFiles(prev => [...prev, ...files])}
-          onRemovePending={idx => setPendingFiles(prev => prev.filter((_, i) => i !== idx))}
-          onUpload={async (file) => {
-            if (!task?.id) return;
-            setUploading(true);
-            try {
-              await api.uploadAttachment(task.id, file);
-              const list = await api.attachments(task.id).catch(() => []);
-              setAttachments(list || []);
-            } catch (err) {
-              reportError('Błąd uploadu', err);
-            } finally {
-              setUploading(false);
-            }
-          }}
-          onDelete={async (id) => {
-            try {
-              await api.deleteAttachment(id);
-              setAttachments(prev => prev.filter(a => a.id !== id));
-            } catch (err) {
-              reportError('Błąd usuwania załącznika', err);
-            }
-          }}
-        />
+          <div className={expanded ? 'max-w-5xl mx-auto w-full' : ''}>
+            <TaskAttachmentsSection
+              isNew={isNew}
+              canEdit={canEdit}
+              attachments={attachments}
+              pendingFiles={pendingFiles}
+              uploading={uploading}
+              onAddPending={files => setPendingFiles(prev => [...prev, ...files])}
+              onRemovePending={idx => setPendingFiles(prev => prev.filter((_, i) => i !== idx))}
+              onUpload={async (file) => {
+                if (!task?.id) return;
+                setUploading(true);
+                try {
+                  await api.uploadAttachment(task.id, file);
+                  const list = await api.attachments(task.id).catch(() => []);
+                  setAttachments(list || []);
+                } catch (err) {
+                  reportError('Błąd uploadu', err);
+                } finally {
+                  setUploading(false);
+                }
+              }}
+              onDelete={async (id) => {
+                try {
+                  await api.deleteAttachment(id);
+                  setAttachments(prev => prev.filter(a => a.id !== id));
+                } catch (err) {
+                  reportError('Błąd usuwania załącznika', err);
+                }
+              }}
+            />
+          </div>
+        </div>
 
-        <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 sticky bottom-0 space-y-2">
+        <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 sticky bottom-0">
+          <div className={`space-y-2 ${expanded ? 'max-w-5xl mx-auto w-full' : ''}`}>
           {error && (
             <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs font-semibold flex items-center justify-between gap-2" role="alert">
               <span>⚠ {error}</span>
@@ -470,6 +500,7 @@ export function TaskModal({
               </div>
             </div>
           )}
+          </div>
         </div>
       </div>
     </div>

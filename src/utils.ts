@@ -44,6 +44,28 @@ export function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+export function formatEstimate(minutes?: number | null): string {
+  if (minutes === null || minutes === undefined || !Number.isFinite(minutes) || minutes <= 0) return '—';
+  const total = Math.round(minutes);
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  if (h === 0) return `${m}m`;
+  if (m === 0) return `${h}h`;
+  return `${h}h ${m}m`;
+}
+
+export function toDateTimeLocalValue(dateStr?: string | null): string {
+  if (!dateStr) return '';
+  const normalized = dateStr.trim().replace(' ', 'T');
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(normalized)) {
+    return normalized.substring(0, 16);
+  }
+  const d = new Date(dateStr);
+  if (isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 export function getEffectiveRole(
   user: AuthUser | null,
   activeOrganization: OrganizationSummary | null,

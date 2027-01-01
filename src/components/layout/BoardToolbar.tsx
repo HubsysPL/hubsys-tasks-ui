@@ -1,4 +1,4 @@
-import { Project, Stats, TeamMember } from '../../types';
+import { AuthUser, Project, Stats, TeamMember } from '../../types';
 import { formatMemberName, parseDeadline } from '../../utils';
 
 interface Props {
@@ -9,6 +9,8 @@ interface Props {
   quickAssignee: string;
   onAssigneeChange: (assignee: string) => void;
   members: TeamMember[];
+  currentUser?: AuthUser | null;
+  myTasksCount?: number;
   filteredCount: number;
   canWrite: boolean;
   activeProject?: Project | null;
@@ -25,6 +27,8 @@ export function BoardToolbar({
   quickAssignee,
   onAssigneeChange,
   members,
+  currentUser,
+  myTasksCount,
   filteredCount,
   canWrite,
   activeProject,
@@ -33,6 +37,9 @@ export function BoardToolbar({
   onReload,
 }: Props) {
   const hasFilters = quickPriority !== 'all' || quickAssignee !== 'all';
+  const myName = currentUser ? formatMemberName(currentUser.name) : null;
+  const isMyTasksActive = Boolean(myName && quickAssignee === myName);
+  const memberHasMe = Boolean(myName && members.some(m => formatMemberName(m.name) === myName));
   const done = stats?.by_status.DONE || 0;
   const progressPct = stats && stats.total > 0 ? Math.round((done / stats.total) * 100) : 0;
   const sprintDeadline = activeProject?.sprint_deadline ? parseDeadline(activeProject.sprint_deadline) : null;
@@ -108,10 +115,37 @@ export function BoardToolbar({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          {myName && (
+            <button
+              type="button"
+              onClick={() => onAssigneeChange(isMyTasksActive ? 'all' : myName)}
+              aria-pressed={isMyTasksActive}
+              title={isMyTasksActive ? 'Pokaż zadania wszystkich osób' : `Pokaż tylko zadania przypisane do: ${myName}`}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
+                isMyTasksActive
+                  ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                  : 'bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border-slate-200 hover:border-blue-200'
+              }`}
+            >
+              <span aria-hidden="true">🙋</span>
+              <span>Moje zadania</span>
+              {typeof myTasksCount === 'number' && (
+                <span
+                  className={`font-mono text-[10px] px-1.5 py-0.2 rounded-full ${
+                    isMyTasksActive ? 'bg-blue-500 text-white' : 'bg-slate-200/80 text-slate-600'
+                  }`}
+                >
+                  {myTasksCount}
+                </span>
+              )}
+            </button>
+          )}
+
           <span className="text-xs text-slate-400 font-bold uppercase tracking-wider">Filtruj:</span>
           <select
             value={quickPriority}
             onChange={e => onPriorityChange(e.target.value)}
+            aria-label="Filtruj po priorytecie"
             className="text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
           >
             <option value="all">Wszystkie priorytety</option>
@@ -124,9 +158,13 @@ export function BoardToolbar({
           <select
             value={quickAssignee}
             onChange={e => onAssigneeChange(e.target.value)}
+            aria-label="Filtruj po przypisanej osobie"
             className="text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
           >
             <option value="all">Wszyscy przypisani</option>
+            {myName && !memberHasMe && (
+              <option value={myName}>⭐ {myName} (Ja)</option>
+            )}
             {members.map(m => (
               <option key={m.id} value={formatMemberName(m.name)}>
                 👤 {formatMemberName(m.name)}
