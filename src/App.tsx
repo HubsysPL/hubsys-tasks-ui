@@ -16,8 +16,10 @@ import { ClientPortal } from './components/ClientPortal';
 import { ProjectShareModal } from './components/ProjectShareModal';
 import { AppHeader } from './components/layout/AppHeader';
 import { TeamMembersBar } from './components/layout/TeamMembersBar';
-import { BoardToolbar } from './components/layout/BoardToolbar';
+import { BoardToolbar, WorkspaceViewMode } from './components/layout/BoardToolbar';
 import { TaskListView } from './components/board/TaskListView';
+import { BacklogSprintView } from './components/board/BacklogSprintView';
+import { ProjectSummaryView } from './components/board/ProjectSummaryView';
 import { UserProfileModal } from './components/modals/UserProfileModal';
 import { FlowNotificationsModal } from './components/modals/FlowNotificationsModal';
 import { PendingInvitationsModal } from './components/modals/PendingInvitationsModal';
@@ -63,10 +65,11 @@ export default function App() {
   const canLoadWorkspace = authChecked && (Boolean(user) || isOpenMode);
 
   const {
-    tasks, stats, projects, members, orgMembers, loading, error,
+    tasks, sprints, stats, projects, members, orgMembers, loading, error,
     projectFilter, setProjectFilter,
     reload, reloadMembers,
-    updateStatus, updateTask, createTask, deleteTask,
+    updateStatus, updateTask, reorderTasks, createTask, deleteTask,
+    createSprint, updateSprint, startSprint, completeSprint, deleteSprint,
     assign, unassign,
     createSubtask, linkTask, unlinkTask, logTime, getTime,
     createProject, updateProject, deleteProject,
@@ -87,7 +90,7 @@ export default function App() {
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [sharingProject, setSharingProject] = useState<Project | null>(null);
   const [pendingInvitations, setPendingInvitations] = useState<PendingInvitation[]>([]);
-  const [viewMode, setViewMode] = useState<'board' | 'list'>('board');
+  const [viewMode, setViewMode] = useState<WorkspaceViewMode>('board');
   const [quickPriority, setQuickPriority] = useState<string>('all');
   const [quickAssignee, setQuickAssignee] = useState<string>('all');
 
@@ -436,6 +439,33 @@ export default function App() {
             }}
             onOpen={openTaskDrawer}
           />
+        ) : viewMode === 'backlog' ? (
+          <BacklogSprintView
+            tasks={filtered}
+            sprints={sprints}
+            projects={projects.length > 0 ? projects : projectsList}
+            defaultProject={projectFilter && projectFilter !== 'null' ? projectFilter : undefined}
+            canWrite={canWrite}
+            onOpenTask={openTaskDrawer}
+            onReorderTasks={reorderTasks}
+            onCreateTask={createTask}
+            onCreateSprint={createSprint}
+            onUpdateSprint={updateSprint}
+            onStartSprint={startSprint}
+            onCompleteSprint={completeSprint}
+            onDeleteSprint={deleteSprint}
+          />
+        ) : viewMode === 'summary' ? (
+          <ProjectSummaryView
+            stats={stats}
+            activeProject={activeProject}
+            onOpenTask={openTaskDrawer}
+            onOpenBacklog={() => setViewMode('backlog')}
+            onFilterByAssignee={(memberName) => {
+              setQuickAssignee(memberName);
+              setViewMode('list');
+            }}
+          />
         ) : (
           <TaskListView
             tasks={filtered}
@@ -501,6 +531,7 @@ export default function App() {
           onGetTime={getTime}
           members={members}
           projects={projectsList}
+          sprints={sprints}
           currentUser={user}
         />
       )}

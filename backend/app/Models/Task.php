@@ -21,6 +21,8 @@ class Task extends Model
     protected $fillable = [
         'organization_id',
         'project_id',
+        'sprint_id',
+        'sort_order',
         'parent_id',
         'created_by_user_id',
         'key',
@@ -44,6 +46,7 @@ class Task extends Model
         return [
             'status' => TaskStatus::class,
             'priority' => TaskPriority::class,
+            'sort_order' => 'integer',
             'estimate_min' => 'integer',
             'due_date' => 'datetime',
             'completed_at' => 'datetime',
@@ -54,6 +57,11 @@ class Task extends Model
     public function project(): BelongsTo
     {
         return $this->belongsTo(Project::class);
+    }
+
+    public function sprint(): BelongsTo
+    {
+        return $this->belongsTo(Sprint::class);
     }
 
     public function parent(): BelongsTo

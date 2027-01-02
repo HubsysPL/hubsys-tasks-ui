@@ -1,9 +1,11 @@
 import { AuthUser, Project, Stats, TeamMember } from '../../types';
 import { formatMemberName, parseDeadline } from '../../utils';
 
+export type WorkspaceViewMode = 'board' | 'backlog' | 'list' | 'summary';
+
 interface Props {
-  viewMode: 'board' | 'list';
-  onViewModeChange: (mode: 'board' | 'list') => void;
+  viewMode: WorkspaceViewMode;
+  onViewModeChange: (mode: WorkspaceViewMode) => void;
   quickPriority: string;
   onPriorityChange: (priority: string) => void;
   quickAssignee: string;
@@ -48,7 +50,7 @@ export function BoardToolbar({
     <div className="bg-white border-b border-slate-200">
       <div className="max-w-[1800px] mx-auto px-4 py-2 flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2.5 flex-wrap">
-          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl flex-wrap">
             <button
               type="button"
               onClick={() => onViewModeChange('board')}
@@ -58,7 +60,18 @@ export function BoardToolbar({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <span>📋 Tablica Kanban</span>
+              <span>📋 Tablica</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onViewModeChange('backlog')}
+              className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                viewMode === 'backlog'
+                  ? 'bg-white text-blue-700 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <span>🏃 Backlog i Sprinty</span>
             </button>
             <button
               type="button"
@@ -69,7 +82,18 @@ export function BoardToolbar({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <span>📑 Lista / Backlog</span>
+              <span>📑 Lista</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onViewModeChange('summary')}
+              className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                viewMode === 'summary'
+                  ? 'bg-white text-blue-700 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <span>📊 Podsumowanie</span>
             </button>
           </div>
 

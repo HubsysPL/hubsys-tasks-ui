@@ -18,6 +18,8 @@ class UpdateTaskRequest extends FormRequest
     {
         return [
             'project' => ['sometimes', 'string', 'max:64'],
+            'sprint_id' => ['sometimes', 'nullable', 'uuid'],
+            'sort_order' => ['sometimes', 'integer', 'min:0', 'max:1000000'],
             'title' => ['sometimes', 'string', 'min:1', 'max:255'],
             'description' => ['sometimes', 'nullable', 'string', 'max:20000'],
             'status' => ['sometimes', 'string', Rule::enum(TaskStatus::class)],

@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Task, Stats, Project, TeamMember, MemberRole, OrganizationMember } from '../types';
+import { Task, Sprint, Stats, Project, TeamMember, MemberRole, OrganizationMember } from '../types';
 import { api } from '../api';
 
 function getInitialProject(): string {
@@ -28,6 +28,7 @@ function mapOrgMembersToTeamMembers(orgMembers: OrganizationMember[]): TeamMembe
 
 export function useTasks(activeOrgId: string | null, enabled: boolean) {
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [sprints, setSprints] = useState<Sprint[]>([]);
   const [stats, setStats] = useState<Stats | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [members, setMembers] = useState<TeamMember[]>([]);
@@ -87,6 +88,11 @@ export function useTasks(activeOrgId: string | null, enabled: boolean) {
     return [];
   }, [activeOrgId]);
 
+  const refreshMeta = useCallback(() => {
+    api.stats(projectFilter).then(setStats).catch(() => {});
+    api.sprints.list(projectFilter).then(setSprints).catch(() => {});
+  }, [projectFilter]);
+
   const load = useCallback(async () => {
     if (!enabled) {
       setLoading(false);
@@ -95,14 +101,16 @@ export function useTasks(activeOrgId: string | null, enabled: boolean) {
     setLoading(true);
     setError(null);
     try {
-      const [list, s, proj] = await Promise.all([
+      const [list, s, proj, spr] = await Promise.all([
         api.listTasks(projectFilter),
-        api.stats(),
+        api.stats(projectFilter),
         api.projects().catch(() => []),
+        api.sprints.list(projectFilter).catch(() => []),
       ]);
       setTasks(list);
       setStats(s);
       setProjects(proj);
+      setSprints(spr);
       await reloadMembers();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Błąd pobierania danych');
@@ -119,32 +127,92 @@ export function useTasks(activeOrgId: string | null, enabled: boolean) {
     setTasks(prev => prev.map(t => (t.id === id ? { ...t, status } : t)));
     try {
       await api.updateTask(id, { status });
-      api.stats().then(setStats).catch(() => {});
+      refreshMeta();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Błąd zmiany statusu');
       await load();
     }
-  }, [load]);
+  }, [load, refreshMeta]);
 
   const updateTask = useCallback(async (id: string, data: Partial<Task>) => {
     const updated = await api.updateTask(id, data);
     setTasks(prev => prev.map(t => (t.id === id ? updated : t)));
-    api.stats().then(setStats).catch(() => {});
+    refreshMeta();
     return updated;
-  }, []);
+  }, [refreshMeta]);
+
+  const reorderTasks = useCallback(async (taskIds: string[], sprintId: string | null) => {
+    if (taskIds.length === 0) return;
+    const orderMap = new Map(taskIds.map((id, idx) => [id, idx]));
+    const sprintName = sprintId ? (sprints.find(s => s.id === sprintId)?.name ?? null) : null;
+
+    setTasks(prev => prev.map(t => {
+      if (!orderMap.has(t.id)) return t;
+      return {
+        ...t,
+        sprint_id: sprintId,
+        sprint_name: sprintName,
+        sort_order: orderMap.get(t.id)!,
+      };
+    }));
+
+    try {
+      const updated = await api.reorderTasks(taskIds, sprintId);
+      const updatedMap = new Map(updated.map(t => [t.id, t]));
+      setTasks(prev => prev.map(t => updatedMap.get(t.id) ?? t));
+      refreshMeta();
+    } catch (err: unknown) {
+      await load();
+      throw err;
+    }
+  }, [sprints, refreshMeta, load]);
 
   const createTask = useCallback(async (data: Partial<Task>) => {
     const created = await api.createTask(data);
     setTasks(prev => [...prev, created]);
-    api.stats().then(setStats).catch(() => {});
+    refreshMeta();
     return created;
-  }, []);
+  }, [refreshMeta]);
 
   const deleteTask = useCallback(async (id: string) => {
     await api.deleteTask(id);
     setTasks(prev => prev.filter(t => t.id !== id));
-    api.stats().then(setStats).catch(() => {});
-  }, []);
+    refreshMeta();
+  }, [refreshMeta]);
+
+  const createSprint = useCallback(async (data: Parameters<typeof api.sprints.create>[0]) => {
+    const created = await api.sprints.create(data);
+    setSprints(prev => [created, ...prev]);
+    refreshMeta();
+    return created;
+  }, [refreshMeta]);
+
+  const updateSprint = useCallback(async (id: string, data: Parameters<typeof api.sprints.update>[1]) => {
+    const updated = await api.sprints.update(id, data);
+    setSprints(prev => prev.map(s => (s.id === id ? updated : s)));
+    refreshMeta();
+    return updated;
+  }, [refreshMeta]);
+
+  const startSprint = useCallback(async (id: string) => {
+    const started = await api.sprints.start(id);
+    setSprints(prev => prev.map(s => (s.id === id ? started : s)));
+    refreshMeta();
+    return started;
+  }, [refreshMeta]);
+
+  const completeSprint = useCallback(async (id: string, moveIncompleteTo?: string | null) => {
+    const completed = await api.sprints.complete(id, moveIncompleteTo);
+    await load();
+    return completed;
+  }, [load]);
+
+  const deleteSprint = useCallback(async (id: string) => {
+    await api.sprints.delete(id);
+    setSprints(prev => prev.filter(s => s.id !== id));
+    setTasks(prev => prev.map(t => (t.sprint_id === id ? { ...t, sprint_id: null, sprint_name: null } : t)));
+    refreshMeta();
+  }, [refreshMeta]);
 
   const assign = useCallback(async (id: string, member: string) => {
     const updated = await api.assign(id, member);
@@ -229,11 +297,12 @@ export function useTasks(activeOrgId: string | null, enabled: boolean) {
   const getTime = useCallback((id: string) => api.getTime(id), []);
 
   return {
-    tasks, stats, projects, members, orgMembers, loading, error,
+    tasks, sprints, stats, projects, members, orgMembers, loading, error,
     projectFilter, setProjectFilter,
     reload: load,
     reloadProjects, reloadMembers,
-    updateStatus, updateTask, createTask, deleteTask,
+    updateStatus, updateTask, reorderTasks, createTask, deleteTask,
+    createSprint, updateSprint, startSprint, completeSprint, deleteSprint,
     assign, unassign,
     createProject, updateProject, deleteProject,
     createMember, updateMember, deleteMember,

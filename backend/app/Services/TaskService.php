@@ -6,6 +6,7 @@ use App\Enums\TaskLinkType;
 use App\Enums\TaskPriority;
 use App\Enums\TaskStatus;
 use App\Models\Project;
+use App\Models\Sprint;
 use App\Models\Task;
 use App\Models\TaskLink;
 use App\Models\TaskNote;
@@ -33,7 +34,7 @@ class TaskService
         $archivedFilter = strtolower(trim((string) ($filters['archived'] ?? '')));
 
         return Task::query()
-            ->with(['project', 'assignees', 'parent:id,key'])
+            ->with(['project', 'sprint:id,name,status', 'assignees', 'parent:id,key'])
             ->withCount('attachments')
             ->when($archivedFilter === 'only' || $archivedFilter === 'true' || $archivedFilter === '1', fn ($q) => $q->archived())
             ->when($archivedFilter === '' || $archivedFilter === 'false' || $archivedFilter === '0', fn ($q) => $q->notArchived())
@@ -42,6 +43,14 @@ class TaskService
                 $q->whereHas('project', fn ($pq) => $pq
                     ->where('slug', $project)
                     ->when(Str::isUuid($project), fn ($uuidQuery) => $uuidQuery->orWhere('id', $project)));
+            })
+            ->when(isset($filters['sprint']) && $filters['sprint'] !== '', function ($q) use ($filters): void {
+                $sprint = strtolower(trim((string) $filters['sprint']));
+                if ($sprint === 'backlog' || $sprint === 'null' || $sprint === 'none') {
+                    $q->whereNull('sprint_id');
+                } elseif (Str::isUuid((string) $filters['sprint'])) {
+                    $q->where('sprint_id', (string) $filters['sprint']);
+                }
             })
             ->when(! empty($filters['status']), fn ($q) => $q->where('status', strtoupper($filters['status'])))
             ->when(! empty($filters['priority']), fn ($q) => $q->where('priority', strtoupper($filters['priority'])))
@@ -53,6 +62,7 @@ class TaskService
                         ->orWhere('key', 'like', $term);
                 });
             })
+            ->orderBy('sort_order')
             ->orderByRaw("CASE status WHEN 'IN_PROGRESS' THEN 1 WHEN 'BLOCKED' THEN 2 WHEN 'TODO' THEN 3 WHEN 'REVIEW' THEN 4 ELSE 5 END")
             ->latest()
             ->get();
@@ -90,9 +100,27 @@ class TaskService
 
             $assigneeName = $explicitAssigneeName ?? ($assignedUsers[0]->name ?? null);
 
+            $sprintId = null;
+            if (! empty($data['sprint_id'])) {
+                $sprint = Sprint::query()
+                    ->where('id', (string) $data['sprint_id'])
+                    ->where('project_id', $project->id)
+                    ->first();
+                if ($sprint === null) {
+                    throw ValidationException::withMessages(['sprint_id' => 'Wybrany sprint nie istnieje w tym projekcie.']);
+                }
+                $sprintId = $sprint->id;
+            }
+
+            $sortOrder = isset($data['sort_order'])
+                ? (int) $data['sort_order']
+                : ((int) Task::query()->where('project_id', $project->id)->where('sprint_id', $sprintId)->max('sort_order') + 1);
+
             $task = Task::query()->create([
                 'organization_id' => $project->organization_id,
                 'project_id' => $project->id,
+                'sprint_id' => $sprintId,
+                'sort_order' => $sortOrder,
                 'parent_id' => $parentId,
                 'created_by_user_id' => $this->tenant->user()?->id,
                 'key' => $key,
@@ -113,7 +141,7 @@ class TaskService
                 $task->assignees()->syncWithoutDetaching(array_map(fn (User $u) => $u->id, $assignedUsers));
             }
 
-            $task->load(['project', 'assignees', 'parent:id,key'])->loadCount('attachments');
+            $task->load(['project', 'sprint:id,name,status', 'assignees', 'parent:id,key'])->loadCount('attachments');
 
             $this->audit->record('task.created', 'task', $task->id, null, $task->only(['key', 'title', 'status', 'priority', 'assignee_name']));
             $this->flowNotifications->notifyTaskCreated($task);
@@ -128,10 +156,12 @@ class TaskService
 
     public function update(Task $task, array $data): Task
     {
-        $before = $task->only(['title', 'status', 'priority', 'project_id', 'assignee_name']);
+        $before = $task->only(['title', 'status', 'priority', 'project_id', 'sprint_id', 'assignee_name']);
         $previousStatus = $task->status instanceof TaskStatus
             ? $task->status
             : (TaskStatus::tryFrom((string) $task->status) ?? TaskStatus::Todo);
+
+        $targetProjectId = $task->project_id;
 
         if (isset($data['project'])) {
             $projectValue = (string) $data['project'];
@@ -143,7 +173,27 @@ class TaskService
                 throw ValidationException::withMessages(['project' => 'Wskazany projekt nie istnieje w tej organizacji.']);
             }
             $data['project_id'] = $project->id;
+            $targetProjectId = $project->id;
             unset($data['project']);
+
+            if (! array_key_exists('sprint_id', $data) && $task->sprint_id !== null) {
+                $data['sprint_id'] = null;
+            }
+        }
+
+        if (array_key_exists('sprint_id', $data)) {
+            if ($data['sprint_id'] === null || $data['sprint_id'] === '') {
+                $data['sprint_id'] = null;
+            } else {
+                $sprint = Sprint::query()
+                    ->where('id', (string) $data['sprint_id'])
+                    ->where('project_id', $targetProjectId)
+                    ->first();
+                if ($sprint === null) {
+                    throw ValidationException::withMessages(['sprint_id' => 'Wybrany sprint nie istnieje w tym projekcie.']);
+                }
+                $data['sprint_id'] = $sprint->id;
+            }
         }
 
         if (array_key_exists('assignee', $data)) {
@@ -169,13 +219,79 @@ class TaskService
         }
 
         $task->update($data);
-        $task->load(['project', 'assignees', 'parent:id,key'])->loadCount('attachments');
+        $task->load(['project', 'sprint:id,name,status', 'assignees', 'parent:id,key'])->loadCount('attachments');
 
-        $this->audit->record('task.updated', 'task', $task->id, $before, $task->only(['title', 'status', 'priority', 'project_id', 'assignee_name']));
+        $this->audit->record('task.updated', 'task', $task->id, $before, $task->only(['title', 'status', 'priority', 'project_id', 'sprint_id', 'assignee_name']));
         $this->flowNotifications->notifyTaskStatusChanged($task, $previousStatus);
         $this->webhooks->notifyTaskStatusChanged($task, $previousStatus);
 
         return $task;
+    }
+
+    /**
+     * Batch-updates sprint membership and sort_order for backlog/sprint Drag & Drop.
+     *
+     * @param  list<string>  $taskIds
+     */
+    public function reorder(array $taskIds, ?string $sprintId = null): Collection
+    {
+        return DB::transaction(function () use ($taskIds, $sprintId): Collection {
+            $uniqueIds = array_values(array_unique($taskIds));
+            $targetSprint = null;
+
+            if ($sprintId !== null && $sprintId !== '') {
+                $targetSprint = Sprint::query()->find($sprintId);
+                if ($targetSprint === null) {
+                    throw ValidationException::withMessages([
+                        'sprint_id' => 'Docelowy sprint nie istnieje w aktywnej organizacji.',
+                    ]);
+                }
+            }
+
+            $tasksById = Task::query()
+                ->notArchived()
+                ->whereIn('id', $uniqueIds)
+                ->get()
+                ->keyBy('id');
+
+            if ($tasksById->count() !== count($uniqueIds)) {
+                throw ValidationException::withMessages([
+                    'task_ids' => 'Część wskazanych zadań nie istnieje w aktywnej organizacji.',
+                ]);
+            }
+
+            if ($targetSprint !== null) {
+                foreach ($tasksById as $task) {
+                    if ($task->project_id !== $targetSprint->project_id) {
+                        throw ValidationException::withMessages([
+                            'task_ids' => 'Można przenosić wyłącznie zadania należące do projektu tego sprintu.',
+                        ]);
+                    }
+                }
+            }
+
+            foreach ($uniqueIds as $index => $taskId) {
+                Task::query()
+                    ->where('id', $taskId)
+                    ->update([
+                        'sprint_id' => $targetSprint?->id,
+                        'sort_order' => $index,
+                    ]);
+            }
+
+            $this->audit->record('tasks.reordered', $targetSprint ? 'sprint' : 'backlog', $targetSprint?->id, null, [
+                'sprint_id' => $targetSprint?->id,
+                'project_id' => $targetSprint?->project_id ?? $tasksById->first()?->project_id,
+                'task_count' => count($uniqueIds),
+            ]);
+
+            return Task::query()
+                ->with(['project', 'sprint:id,name,status', 'assignees', 'parent:id,key'])
+                ->withCount('attachments')
+                ->whereIn('id', $uniqueIds)
+                ->orderBy('sort_order')
+                ->get();
+        });
     }
 
     /**

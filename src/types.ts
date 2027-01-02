@@ -19,6 +19,9 @@ export interface Task {
   id: string;
   key?: string;
   project: string;
+  sprint_id?: string | null;
+  sprint_name?: string | null;
+  sort_order?: number;
   title: string;
   description: string | null;
   status: TaskStatus;
@@ -208,11 +211,91 @@ export interface SearchResult {
   tags: Array<{ tag: string; count: number }>;
 }
 
-export interface Stats {
+export type SprintStatus = 'planned' | 'active' | 'completed';
+
+export interface SprintCounts {
   total: number;
+  todo: number;
+  in_progress: number;
+  review: number;
+  blocked: number;
+  done: number;
+}
+
+export interface Sprint {
+  id: string;
+  organization_id?: string;
+  project_id: string;
+  project?: string | null;
+  project_name?: string | null;
+  project_prefix?: string | null;
+  name: string;
+  goal: string | null;
+  status: SprintStatus;
+  starts_at: string | null;
+  ends_at: string | null;
+  completed_at: string | null;
+  counts: SprintCounts;
+  estimate_min: number;
+  done_estimate_min: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface WorkloadItem {
+  id: string;
+  name: string;
+  avatar_url?: string | null;
+  total: number;
+  todo: number;
+  in_progress: number;
+  review: number;
+  blocked: number;
+  done: number;
+  estimate_min: number;
+}
+
+export interface ActivityLogItem {
+  id: string;
+  actor_name: string | null;
+  action: string;
+  target_type: string | null;
+  target_id: string | null;
+  before?: Record<string, unknown> | null;
+  after?: Record<string, unknown> | null;
+  created_at: string | null;
+}
+
+export interface Stats {
+  project?: {
+    id: string;
+    slug: string;
+    name: string;
+    prefix: string;
+    color: string;
+  } | null;
+  total: number;
+  archived?: number;
+  completion_rate?: number;
   by_status: Record<string, number>;
   by_project: Record<string, number>;
   by_priority: Record<string, number>;
+  estimate?: {
+    total_min: number;
+    done_min: number;
+    remaining_min: number;
+  };
+  due_summary?: {
+    overdue: number;
+    due_soon: number;
+    on_track: number;
+    no_due_date: number;
+    overdue_tasks: Task[];
+  };
+  workload?: WorkloadItem[];
+  unassigned_count?: number;
+  active_sprint?: Sprint | null;
+  recent_activity?: ActivityLogItem[];
   projects?: Project[];
   members?: TeamMember[];
   recent: Task[];

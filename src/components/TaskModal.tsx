@@ -6,6 +6,7 @@ import {
   TaskPriority,
   TeamMember,
   Project,
+  Sprint,
   STATUS_META,
   STATUS_ORDER,
   PRIORITY_META,
@@ -40,6 +41,7 @@ interface Props {
   onGetTime: (id: string) => Promise<{ entries: TimeEntryItem[]; summary: { total: number; n: number } }>;
   members: TeamMember[];
   projects: Project[];
+  sprints?: Sprint[];
   defaultProject?: string;
   currentUser?: AuthUser | null;
 }
@@ -62,6 +64,7 @@ export function TaskModal({
   onGetTime,
   members,
   projects,
+  sprints = [],
   currentUser,
 }: Props) {
   const [form, setForm] = useState<Partial<Task>>({});
@@ -257,7 +260,15 @@ export function TaskModal({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="label block mb-1">Projekt</label>
-              <select className="input" value={form.project || ''} onChange={e => setField('project', e.target.value)} disabled={!canEdit}>
+              <select
+                className="input"
+                value={form.project || ''}
+                onChange={e => {
+                  const nextProject = e.target.value;
+                  setForm(prev => ({ ...prev, project: nextProject, sprint_id: null }));
+                }}
+                disabled={!canEdit}
+              >
                 <option value="">— Brak (backlog/inbox) —</option>
                 {projects.filter(p => p.is_active).map(p => (
                   <option key={p.slug} value={p.slug}>{p.prefix} · {p.name}</option>
@@ -281,6 +292,25 @@ export function TaskModal({
               </select>
             </div>
             <div>
+              <label className="label block mb-1">Sprint</label>
+              <select
+                className="input"
+                value={form.sprint_id || ''}
+                onChange={e => setField('sprint_id', e.target.value || null)}
+                disabled={!canEdit}
+              >
+                <option value="">📥 Backlog (bez sprintu)</option>
+                {sprints
+                  .filter(s => (!s.project || !form.project || s.project === form.project) && (s.status !== 'completed' || s.id === form.sprint_id))
+                  .map(s => (
+                    <option key={s.id} value={s.id}>
+                      {s.status === 'active' ? '▶ ' : s.status === 'completed' ? '✓ ' : '○ '}
+                      {s.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
+            <div className="sm:col-span-2">
               <label className="label block mb-1">Branch</label>
               <input className="input" value={form.branch || ''} onChange={e => setField('branch', e.target.value)} placeholder="np. feat/abc" disabled={!canEdit} />
             </div>

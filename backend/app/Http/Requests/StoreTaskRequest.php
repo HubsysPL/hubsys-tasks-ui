@@ -19,6 +19,8 @@ class StoreTaskRequest extends FormRequest
         return [
             'project' => ['nullable', 'string', 'max:64'],
             'project_id' => ['nullable', 'uuid'],
+            'sprint_id' => ['nullable', 'uuid'],
+            'sort_order' => ['nullable', 'integer', 'min:0', 'max:1000000'],
             'title' => ['required', 'string', 'min:1', 'max:255'],
             'description' => ['nullable', 'string', 'max:20000'],
             'status' => ['nullable', 'string', Rule::enum(TaskStatus::class)],

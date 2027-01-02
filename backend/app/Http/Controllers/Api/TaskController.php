@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\ReorderTasksRequest;
 use App\Http\Requests\StoreTaskRequest;
 use App\Http\Requests\UpdateTaskRequest;
 use App\Http\Resources\TaskResource;
@@ -26,7 +27,7 @@ class TaskController extends Controller
     {
         Gate::forUser($this->tenant->user())->authorize('viewAny', Task::class);
 
-        $items = $this->tasks->list($request->only(['project', 'status', 'priority', 'q', 'archived']));
+        $items = $this->tasks->list($request->only(['project', 'sprint', 'status', 'priority', 'q', 'archived']));
 
         return response()->json([
             'data' => TaskResource::collection($items)->resolve(),
@@ -53,6 +54,7 @@ class TaskController extends Controller
 
         $task->load([
             'project',
+            'sprint:id,name,status',
             'parent:id,key',
             'assignees',
             'notes',
@@ -84,6 +86,19 @@ class TaskController extends Controller
 
         return response()->json([
             'data' => TaskResource::make($updated)->resolve(),
+        ]);
+    }
+
+    public function reorder(ReorderTasksRequest $request): JsonResponse
+    {
+        Gate::forUser($this->tenant->user())->authorize('create', Task::class);
+
+        $validated = $request->validated();
+        $reordered = $this->tasks->reorder($validated['task_ids'], $validated['sprint_id'] ?? null);
+
+        return response()->json([
+            'ok' => true,
+            'data' => TaskResource::collection($reordered)->resolve(),
         ]);
     }
 

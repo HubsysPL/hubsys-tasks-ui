@@ -1,6 +1,7 @@
 import {
   Task,
   TaskNote,
+  Sprint,
   Stats,
   Project,
   TeamMember,
@@ -110,8 +111,37 @@ export const api = {
   updateTask: (id: string, data: Partial<Task>) =>
     req<{ data: Task }>(`/tasks/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(data) }).then(r => r.data),
 
+  reorderTasks: (taskIds: string[], sprintId: string | null) =>
+    req<{ ok: boolean; data: Task[] }>(`/tasks/reorder`, {
+      method: 'POST',
+      body: JSON.stringify({ task_ids: taskIds, sprint_id: sprintId }),
+    }).then(r => r.data),
+
   deleteTask: (id: string) =>
     req<{ ok: boolean }>(`/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  sprints: {
+    list: (project?: string) =>
+      req<{ data: Sprint[] }>(`/sprints${project && project !== 'null' ? `?project=${encodeURIComponent(project)}` : ''}`).then(r => r.data),
+
+    create: (data: { project?: string; project_id?: string; name: string; goal?: string | null; starts_at?: string | null; ends_at?: string | null }) =>
+      req<{ data: Sprint }>(`/sprints`, { method: 'POST', body: JSON.stringify(data) }).then(r => r.data),
+
+    update: (id: string, data: Partial<{ name: string; goal: string | null; starts_at: string | null; ends_at: string | null }>) =>
+      req<{ data: Sprint }>(`/sprints/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(data) }).then(r => r.data),
+
+    start: (id: string) =>
+      req<{ data: Sprint }>(`/sprints/${encodeURIComponent(id)}/start`, { method: 'POST' }).then(r => r.data),
+
+    complete: (id: string, moveIncompleteTo?: string | null) =>
+      req<{ data: Sprint }>(`/sprints/${encodeURIComponent(id)}/complete`, {
+        method: 'POST',
+        body: JSON.stringify({ move_incomplete_to: moveIncompleteTo ?? 'backlog' }),
+      }).then(r => r.data),
+
+    delete: (id: string) =>
+      req<{ ok: boolean }>(`/sprints/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  },
 
   addNote: (id: string, note: string) =>
     req<{ data: TaskNote }>(`/tasks/${encodeURIComponent(id)}/notes`, { method: 'POST', body: JSON.stringify({ note }) }).then(r => r.data),
@@ -215,8 +245,8 @@ export const api = {
       req<{ ok: boolean }>(`/organizations/${encodeURIComponent(organizationId)}/members/${encodeURIComponent(userId)}`, { method: 'DELETE' }),
   },
 
-  stats: () =>
-    req<{ data: Stats }>(`/stats`).then(r => r.data),
+  stats: (project?: string) =>
+    req<{ data: Stats }>(`/stats${project && project !== 'null' ? `?project=${encodeURIComponent(project)}` : ''}`).then(r => r.data),
 
   health: () => req<{ ok: boolean }>(`/health`),
 

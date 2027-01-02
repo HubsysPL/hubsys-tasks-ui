@@ -14,6 +14,7 @@ use App\Http\Controllers\Api\ProjectInvitationController;
 use App\Http\Controllers\Api\ProjectShareController;
 use App\Http\Controllers\Api\PublicProjectController;
 use App\Http\Controllers\Api\SearchController;
+use App\Http\Controllers\Api\SprintController;
 use App\Http\Controllers\Api\StatsController;
 use App\Http\Controllers\Api\TaskArchiveController;
 use App\Http\Controllers\Api\TaskAssigneeController;
@@ -80,9 +81,19 @@ Route::middleware(['auth.api:required', 'session.origin', 'tenant'])->group(func
     Route::delete('/invitations/{invitation}', [ProjectInvitationController::class, 'destroy']);
     Route::get('/members', [OrganizationController::class, 'tenantMembers']);
 
+    // Sprints
+    Route::get('/sprints', [SprintController::class, 'index']);
+    Route::post('/sprints', [SprintController::class, 'store']);
+    Route::get('/sprints/{sprint}', [SprintController::class, 'show']);
+    Route::patch('/sprints/{sprint}', [SprintController::class, 'update']);
+    Route::post('/sprints/{sprint}/start', [SprintController::class, 'start']);
+    Route::post('/sprints/{sprint}/complete', [SprintController::class, 'complete']);
+    Route::delete('/sprints/{sprint}', [SprintController::class, 'destroy']);
+
     // Tasks
     Route::get('/tasks', [TaskController::class, 'index']);
     Route::post('/tasks', [TaskController::class, 'store']);
+    Route::post('/tasks/reorder', [TaskController::class, 'reorder']);
     Route::get('/tasks/{task}', [TaskController::class, 'show']);
     Route::patch('/tasks/{task}', [TaskController::class, 'update']);
     Route::delete('/tasks/{task}', [TaskController::class, 'destroy']);
